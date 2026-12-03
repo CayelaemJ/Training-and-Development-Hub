@@ -1,0 +1,31 @@
+# CABO production sprint handover
+
+This branch is a candidate for synthetic weekend testing. Production release approval remains open. Use the [completion matrix](COMPLETION_MATRIX.md) to see which parts of the original scope remain incomplete, and the [runbook](DEPLOYMENT_RUNBOOK.md) to rehearse an isolated release.
+
+## Implemented on the sprint branch
+
+- Current school membership and assignments govern safeguarding access. Staff and learner class messages are screened. A held staff message requires independent release. Reporting and safeguarding case creation persist together. Private photo access tracks approved image revisions and current guardian-school verification.
+- Members can submit and track their own privacy rights requests. Review requires the school owner and fresh OIDC MFA evidence. Status changes preserve the reviewer and timeline. Actual rights fulfilment remains a school responsibility through its approved process.
+- Published comparable assessments can produce class-scoped, explainable early-support recommendations. Staff review can create one assigned practice ticket with evidence and a follow-up, including under a retry or concurrent review.
+- Existing school-assigned written exams accept a durable pending submission. The school's assessors and managers can publish an attributable result and the learner can view it. Pending work carries no numeric mark. Manual results remain outside legacy grading analytics, formal report issuance and native clients.
+- Learners get an action-first home and paginated homework. Mobile navigation restores keyboard focus, while route splitting reduces upfront work. The attendance queue handles reconnects while the page is open and avoids persistent plaintext child data.
+- Groq egress fails closed when deployment approvals are missing or expired. Only the fixed synthetic provider probe can be authorised. Local planning and owned-material passage search remain available. Versioned, licence-checked curriculum publication and scoped lexical search return verbatim passages and citations.
+- Annual attendance reports aggregate distinct enrolled learners and suppress both attendance outcomes when a group is too small. External policymakers still need approved fixed, disclosure-controlled releases.
+- Native changes protect session transitions, stored credentials and account-stale responses. Windows adds owned-material passage search. Android users with older stored sessions will need to sign in again because those records have no local expiry.
+- The candidate incorporates the changes from draft PRs #225 and #235. Cloudflare uses the configured issuer and canonical origin and enforces in-container MFA and school clearance. CircleCI reports individual Node test outcomes.
+
+## Evidence
+
+| Scope | Evidence |
+| --- | --- |
+| Workspace toolchain | Node 24.22.3, pnpm 10.28.2 pinned frozen install. Compilation and build commands are in [Weekend testing](WEEKEND_TEST_PLAN.md). |
+| PostgreSQL | Disposable PostgreSQL 17.12. Clean Drizzle-export bootstrap succeeded after fixing MLOps and notification foreign-key targets. All 26 reviewed migrations applied and passed checksum replay, including `20261203_support_recommendations`, `20261203_privacy_requests`, `20261203_curriculum_knowledge` and `20261203_educator_written_submissions`. |
+| Executable checks | Workspace build and typecheck passed. 470 Node tests passed, all 13 synthetic PostgreSQL/HTTP integration scripts passed, and four fixture-driven Chromium suites passed. Windows platform-neutral tests passed 92/92. Nine Django unit tests and a Wrangler bundle dry run passed. Local workerd exited before healthy. No known production dependency advisories after the scoped XML parser upgrade; tracked-file scanner reported zero findings. |
+| Authenticated API | Built API and real PostgreSQL privacy smoke covered anonymous access, self-scoping, other schools, duplicate retry, owner MFA freshness and permitted state transitions. Fixture sessions stand in for OIDC claims. |
+| Curriculum and AI | Eleven authority/source links are registered. Forty synthetic benchmark documents and 1,000 generated lexical retrieval questions produced Recall@5 100%, supporting citation validity 100% and zero wrong-country passages in the synthetic fixture. The compiled CLI also quarantined, published and withdrew one fictional document against real PostgreSQL. Authenticated search verified the citation and rejected mismatched school and country access. No official curriculum document was approved/indexed. No live model execution or model answer evaluation was performed. See [RAG evaluation](RAG_EVALUATION.md). |
+| Performance | Forty successful loopback requests per endpoint at concurrency four. p95 16 ms for liveness and 14 ms for feature-aware PostgreSQL readiness in the production-mode rerun. This measures only the local readiness endpoints. |
+| Deployment and independent approval | No deployment, production migration, live learner test, legal certification, store signing, remote OIDC verification or independent security assessment. The 470 total Node cases include existing coverage. The sprint did not add 250 new cases. See [Known blockers](KNOWN_BLOCKERS.md). |
+
+## Changes and environment settings
+
+Use `git log --oneline origin/main..HEAD` and `git diff --stat origin/main...HEAD` to inspect the logical commits and exact file changes. Code changes span the Express API, React UI, Drizzle and additive SQL, curriculum registry and synthetic data, native clients, CircleCI and the Cloudflare container. Feature flags are off by default where rollout or independent evidence is required.

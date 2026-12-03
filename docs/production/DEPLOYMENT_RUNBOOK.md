@@ -1,0 +1,17 @@
+# Deployment and rollback
+
+Render remains the existing API and web origin. The Cloudflare container is a gated candidate. The Cloudflare Django worker has a separate authenticated service role and a separate release path. Reserve production changes for an approved release.
+
+## Rehearse the candidate
+
+1. Confirm the candidate commit, scoped database role, isolated database, allowed origins, OIDC callback registrations and signed client API origin. Keep signing, database and provider credentials in the service’s own secret store.
+2. Build with `bash scripts/render-build.sh`. Build once and test the same artifact. `scripts/render-native-test-start.sh` permits an initial schema push only after the isolated database guard sees an empty database. On subsequent runs it requires the exact isolation marker. It runs all reviewed migrations through `scripts/render-start.sh`.
+3. For an existing database, record the source DB revision and verify a backup or snapshot restore on an isolated clone. Configure `APPLY_REVIEWED_MIGRATIONS=true` during a coordinated deployment or run the ordered list once from the release bundle. `lib/db/scripts/migrate-learner-support.mjs` checks each checksum in an advisory-locked transaction. Diagnose any failed migration before starting the updated API. Treat a checksum mismatch as drift and preserve the applied file.
+4. For a fresh disposable local PostgreSQL database, export the Drizzle baseline with `pnpm --filter @workspace/db exec drizzle-kit export --dialect postgresql --schema ./src/schema/index.ts --sql > /tmp/cabo-baseline.sql`. Apply the file to the empty disposable database. Run every non-comment entry in `lib/db/migrations/ORDER` with the reviewed runner. Run the same list again to verify replay. This verifies the clean bootstrap path. A restored staging snapshot exercises upgrade behavior.
+5. Check `/api/healthz`, `/api/readyz`, real OIDC sign-in and callback per client, test role boundaries, feature rollouts and worker permissions. The isolated privacy feature is `CABO_PRIVACY_REQUESTS_ENABLED=true`. Use [Weekend testing](WEEKEND_TEST_PLAN.md).
+6. For Cloudflare, verify the canonical hostname, database secret, `CABO_LEARNING_OIDC_CLIENT_ID`, `CABO_LEARNING_OIDC_ISSUER_URL`, provider MFA claims, tenant isolation and child-data governance. The candidate forces backend MFA and country-level release enforcement after cutover. For queues and object storage, use the documented staged R2, QStash and notification-outbox paths. Test retry, duplicate delivery, dead letters and alert notification with synthetic jobs. See [Infrastructure operations](../INFRA_OPERATIONS_RUNBOOK.md).
+7. Confirm service alert delivery, DB pool configuration, graceful drain, backup ownership and cost alerts against the environment’s approved resources. Redis readiness and shared limiting are required before running multiple API replicas. Set no provider approval unless independently verified. See [RAG and AI operation](RAG_EVALUATION.md).
+
+## Rollback
+
+Disable the relevant feature or block candidate routing first. Restore the prior verified build using the approved host’s rollback action and recheck liveness and readiness. The additive tables retain submitted privacy and educational-review records. Leave their data in place and evaluate service compatibility before changing the schema. A full snapshot restore can lose newer records and requires explicit approval, incident ownership and a tested recovery plan.

@@ -2,27 +2,37 @@
 
 Baseline `94e1d841803eaaf76b2c8c2deeb4442631b42ba8` on `main`. Status describes the scope in this row. Release evidence and open checks are tracked in [Release readiness](RELEASE_READINESS.md) and [Known blockers](KNOWN_BLOCKERS.md).
 
-| Phase | Area | Status at intake | Evidence and remaining work |
+| Phase | Area | Current status | Evidence and remaining work |
 | --- | --- | --- | --- |
-| 1 | React/Vite web, Express API, generated contracts, PostgreSQL/Drizzle | Partially implemented | `artifacts/training-platform`, `artifacts/api-server`, `lib/api-*`, `lib/db`. Existing databases use ordered, checksummed SQL. Clean test bootstrap and migration validation are separate checks. |
-| 1 | Existing branches and PRs | Partially implemented | 212 remote branches including main. 184 remote refs have commits outside main by ancestry, which may include squash-merged work. Nine open PRs were returned by GitHub. See the integration decisions below. |
+| 1 | React/Vite web, Express API, generated contracts, PostgreSQL/Drizzle | Partially implemented | `artifacts/training-platform`, `artifacts/api-server`, `lib/api-*`, `lib/db`. Corrected two uniqueness declarations required by foreign keys. Bootstrapped disposable PostgreSQL 17 and applied and replayed all 26 reviewed SQL migrations. A restored production-like upgrade remains unverified. |
+| 1 | Existing branches and PRs | Partially implemented | 212 remote branches including main. 184 remote refs have commits outside main by ancestry, which may include squash-merged work. Confirmed nine open PRs, two draft, with GitHub reporting all nine mergeable when queried. Mergeability does not establish passing checks or release approval. See the integration decisions below. |
 | 2 | Browser and native OIDC, organisation access, guardians, privileged MFA | Partially implemented | Existing identity, school membership, release-clearance and guardian checks. Verify revocation, stale grants, educator assignments and real MFA claims in isolated staging. |
-| 2 | Consent, privacy, safeguarding, moderated class chat, notifications | Partially implemented | Existing consent and audit surfaces, country policies, scoped case/chat endpoints and outbox. End-to-end privacy request fulfilment and operating approvals require separate evidence. |
-| 3 | School onboarding, learners, staff, guardians, admissions, timetables, attendance, homework, assessments, marking and feedback | Partially implemented | Existing Express routes and React/native surfaces. Full role-matrix acceptance remains open. |
+| 2 | Consent, privacy, safeguarding, moderated class chat, notifications | Partially implemented | Revoked stale school case and guardian photo access, made case reporting transactional, and added member privacy requests with owner MFA review. Real fulfilment and operating approvals require separate evidence. |
+| 3 | School onboarding, learners, staff, guardians, admissions, timetables, attendance, homework, assessments, marking and feedback | Partially implemented | Added authorised paginated homework and visible due dates. Existing assigned written exams accept pending submissions and allow an authorised assessor to mark inside CABO. Formal-report and native integration of manual marks remain open. |
 | 3 | Tutor workflows, support, sports, resources, report issuance and learner record | Partially implemented | Existing role portals, support tickets, learning material and report routes. Check assignment-specific access, record transitions and recovery. |
-| 4 | ZA/BW curriculum, competency signals and intervention lifecycle | Partially implemented | Education frameworks and Learner Success Loop. See [Curriculum coverage](CURRICULUM_COVERAGE.md) for source status. |
-| 5 | Groq gateway, grounding, RAG ingestion, retrieval and evaluation | Partially implemented | Existing gateway, material search, R2 staging and lexical knowledge. Provider privacy and licensed corpus approval are separate external gates. |
-| 6 | Role-specific home, accessibility, responsive web and offline support | Partially implemented | Existing role navigation and attendance outbox. Manual accessibility and shared-device testing remain necessary. |
-| 7 | Kotlin Android, SwiftUI iOS and WinUI Windows | Partially implemented | Native apps and CI build definitions are present. Platform builds, signing and device results are tracked separately. |
-| 8 | Render, Cloudflare, Postgres, R2, worker/queue, Redis and CI | Partially implemented | Deployment scripts and candidate configurations are present. Environment ownership, credentials and acceptance gates must be verified before deployment. |
-| 8 | Data quality, institutional analytics and approved policymaker aggregates | Partially implemented | Existing education command, analytics and BI baselines. Production disclosure control and reporting dataset approval remain open. |
+| 4 | ZA/BW curriculum, competency signals and intervention lifecycle | Partially implemented | Class- and year-scoped, deterministic support signals now flow through educator review to assigned practice. Scheduled detection, full competency mapping and guardian lifecycle notices remain open. See [Curriculum coverage](CURRICULUM_COVERAGE.md). |
+| 5 | Groq gateway, grounding, RAG ingestion, retrieval and evaluation | Partially implemented | Implemented and tested fail-closed provider policy, local passage search and approved-version lexical retrieval with cited passages. Official corpus publication, hybrid retrieval and live provider checks remain open. |
+| 6 | Role-specific home, accessibility, responsive web and offline support | Partially implemented | Added action-first home, keyboard and mobile navigation, route lazy loading and memory-only attendance drafts. Manual accessibility and shared-device testing remain necessary. |
+| 7 | Kotlin Android, SwiftUI iOS and WinUI Windows | Partially implemented | Session isolation updated on the three native apps. Windows local material search added. Platform builds, signing and device results are tracked separately. |
+| 8 | Render, Cloudflare, Postgres, R2, worker/queue, Redis and CI | Partially implemented | Connected Cloudflare configuration passes tests and runtime controls are present. Isolated Render startup uses every reviewed migration. Live cutover, queues, alerting and restore remain release gates. |
+| 8 | Data quality, institutional analytics and approved policymaker aggregates | Partially implemented | Annual attendance now counts distinct learners and withholds small cohorts and rare outcomes. Fixed policymaker datasets and repeated-filter disclosure review remain open. |
 | 9 | Automated coverage and weekend testing | Partially implemented | Existing Node, PostgreSQL fixture, browser and native suites. See [Weekend testing](WEEKEND_TEST_PLAN.md) for verification commands. |
 
 ## Pull request integration decisions
 
 | Open PR | Scope | Decision |
 | --- | --- | --- |
-| #235 | CircleCI JUnit reporting | Reviewed patch. Independent CircleCI result still required. |
+| #235 | CircleCI JUnit reporting | Integrated JUnit reporting on this branch. Independent CircleCI result still required. |
 | #234, #233, #232, #231, #230 | Major dependency updates | Keep isolated from the sprint's functional fixes. Each needs its own lockfile, compatibility and dependency-review run. |
 | #229, #223 | Outreach and baseline documentation | Existing PRs remain separate from executable readiness checks and this sprint's exact evidence. |
-| #225 | Cloudflare web/native sign-in | Review and validate the candidate locally. Cutover requires separate environment and governance evidence. |
+| #225 | Cloudflare web/native sign-in | Integrated and tested the candidate locally, and enforced in-container MFA and school-data clearance. Cutover requires separate environment and governance evidence. |
+
+## Verified and gated slices
+
+| Slice | Status | Evidence |
+| --- | --- | --- |
+| Clean PostgreSQL schema and reviewed migration/checksum loop | Implemented and functional | PostgreSQL 17 clean bootstrap and replay completed. |
+| Member privacy request intake and review status | Implemented and functional | Built API, real PostgreSQL, synthetic scoped sessions, owner MFA evidence and duplicate concurrent intake tested. |
+| Groq data handling approval and official RAG corpus | Blocked by an external dependency | Provider evidence and per-document source and redistribution approval are pending. |
+| Signed native artifacts | Blocked by an external dependency | Signing identities, native target runners and physical-device exercises are pending. |
+| Official curricular phase/subject content and staff/guardian operating procedures | Partially implemented | Registry and versioned data path are present. Approvals and representative reviewed content are pending. |
