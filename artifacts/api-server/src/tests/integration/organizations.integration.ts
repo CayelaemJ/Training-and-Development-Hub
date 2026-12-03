@@ -5,7 +5,10 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import express from "express";
 import router from "../../routes/organizations";
+import writtenWorkRouter from "../../routes/educatorWrittenWork";
+import { schoolDataReleaseMiddleware } from "../../middlewares/schoolDataRelease";
 import { engine } from "./supportTestDb";
+import { verifyEducatorWrittenWork } from "./educatorWrittenWork.integration";
 
 // Two schools, each with an owner; an outsider who creates their own org;
 // learners and staff with synthetic emails.
@@ -48,6 +51,12 @@ INSERT INTO assignment_submissions(id,assignment_id,user_id,attempt_id) VALUES (
 `);
 const migration = await readFile(process.cwd() + "/lib/db/migrations/20261122_organization_invitations.sql", "utf8");
 await engine.exec(migration);
+await engine.exec("CREATE TABLE institution_setup(organization_id integer PRIMARY KEY, country_code varchar, status varchar)");
+const clearanceMigration = await readFile(process.cwd() + "/lib/db/migrations/20261026_institution_data_clearance.sql", "utf8");
+await engine.exec(clearanceMigration);
+const writtenMigration = await readFile(process.cwd() + "/lib/db/migrations/20261203_educator_written_submissions.sql", "utf8");
+await engine.exec(writtenMigration);
+await engine.exec(writtenMigration);
 
 // Sessions: the victim has one session with a provider-verified email and one without.
 const VERIFIED_SID = "a".repeat(64), UNVERIFIED_SID = "b".repeat(64), OTHER_SID = "c".repeat(64);
@@ -64,7 +73,12 @@ app.use((req, _res, next) => {
   req.isAuthenticated = (() => !!req.user) as any;
   next();
 });
-app.use("/api", router);
+app.use("/api", (req, res, next) => {
+  if (/\/written-(?:work|submissions)(?:\/|$)/.test(req.path)) {
+    void schoolDataReleaseMiddleware(req, res, next);
+  } else next();
+});
+app.use("/api", router, writtenWorkRouter);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>(r => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
@@ -215,6 +229,7 @@ try {
     assert.equal(b.data[0].reviewStatus, "ai_provisional");
     assert.deepEqual((await call("outsider", "/my-assignment-results")).data, []);
   });
+  await verifyEducatorWrittenWork(call, engine, check);
 } finally {
   server.close();
   await engine.close();
