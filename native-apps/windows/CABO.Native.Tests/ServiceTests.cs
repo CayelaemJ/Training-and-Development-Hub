@@ -11,6 +11,14 @@ namespace CABO.Native.Tests;
 
 public class AuthenticationAndTransportTests
 {
+    private const string OtherToken = "tok_abcdef1234567890abcdefghijklmnop";
+
+    private static void AcceptOtherSession(NativeLearningService service)
+    {
+        using var document = JsonDocument.Parse($$"""{"access_token":"{{OtherToken}}","token_type":"Bearer","expires_in":3000}""");
+        service.AcceptSession(document.RootElement);
+    }
+
     [Fact]
     public async Task SendsBearerAndClientHeadersButNoCookies()
     {
@@ -177,6 +185,53 @@ public class AuthenticationAndTransportTests
         Assert.Null(store.Load());
     }
 
+    [Theory]
+    [InlineData(HttpStatusCode.OK)]
+    [InlineData(HttpStatusCode.Unauthorized)]
+    [InlineData(HttpStatusCode.ServiceUnavailable)]
+    public async Task OldMembershipResponseCannotAffectTheNewSession(HttpStatusCode status)
+    {
+        var oldResponse = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = StubHandler.Deferred(request => request.Authorization == "Bearer " + Fixtures.Token
+            ? oldResponse.Task
+            : Task.FromResult(StubHandler.Json("""[{"id":7,"name":"Second test school","role":"learner"}]""")));
+        var store = new MemorySessionStore();
+        using var service = Fixtures.Service(handler, store);
+        var ended = 0;
+        service.SessionEnded += (_, _) => ended++;
+        var oldRequest = service.MembershipsAsync(CancellationToken.None);
+        Assert.Single(handler.Requests);
+
+        AcceptOtherSession(service);
+        oldResponse.SetResult(StubHandler.Json("""[{"id":3,"name":"First test school","role":"learner"}]""", status));
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => oldRequest);
+
+        Assert.Equal(0, ended);
+        Assert.Equal(OtherToken, store.Load()!.AccessToken);
+        Assert.Equal(7, Assert.Single(await service.MembershipsAsync(CancellationToken.None)).Id);
+        Assert.Equal(2, handler.Requests.Count);
+    }
+
+    [Fact]
+    public async Task SignOutClearsLocalSessionBeforeWaitingForRevocation()
+    {
+        var revocation = new TaskCompletionSource<HttpResponseMessage>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var handler = StubHandler.Deferred(_ => revocation.Task);
+        var store = new MemorySessionStore();
+        using var service = Fixtures.Service(handler, store);
+
+        var signOut = service.SignOutAsync(CancellationToken.None);
+        Assert.False(service.HasSession);
+        Assert.Null(store.Load());
+        Assert.Equal("Bearer " + Fixtures.Token, Assert.Single(handler.Requests).Authorization);
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => service.PortalAsync(CancellationToken.None));
+
+        AcceptOtherSession(service);
+        revocation.SetResult(StubHandler.Status(HttpStatusCode.NoContent));
+        await signOut;
+        Assert.Equal(OtherToken, store.Load()!.AccessToken);
+    }
+
     [Fact]
     public async Task TestLoginIsUnavailableInStandardBuilds()
     {
@@ -200,6 +255,50 @@ public class AuthenticationAndTransportTests
     {
         Assert.Throws<ArgumentException>(() => new NativeLearningService(new StubHandler(_ => StubHandler.Json("{}")),
             new MemorySessionStore(), new Uri("http://cabo.test/"), null, null, false));
+    }
+}
+
+public class MaterialQuestionTests
+{
+    [Fact]
+    public async Task AsksOnlyCaboForTheCurrentMaterialAndReturnsPassages()
+    {
+        var handler = new StubHandler(_ => StubHandler.Json("""
+            {"materialId":4,"answer":"I found a passage.","citations":[{"excerpt":"Plants capture energy from sunlight."}]}
+            """));
+        using var service = Fixtures.Service(handler);
+        var reply = await service.AskMaterialAsync(4, "  What do plants do?  ", CancellationToken.None);
+        var request = Assert.Single(handler.Requests);
+        Assert.Equal(HttpMethod.Post, request.Method);
+        Assert.Equal(new Uri("https://cabo.test/api/materials/4/ask"), request.Uri);
+        Assert.Equal("Bearer " + Fixtures.Token, request.Authorization);
+        Assert.Equal("""{"question":"What do plants do?"}""", request.Body);
+        Assert.Equal("Plants capture energy from sunlight.", Assert.Single(reply.Excerpts));
+    }
+
+    [Theory]
+    [InlineData(0, "What do plants do?")]
+    [InlineData(4, "  why  ")]
+    public async Task RejectsMalformedQuestionBeforeSending(int id, string question)
+    {
+        var handler = new StubHandler(_ => StubHandler.Json("{}"));
+        using var service = Fixtures.Service(handler);
+        await Assert.ThrowsAsync<ArgumentException>(() => service.AskMaterialAsync(id, question, CancellationToken.None));
+        Assert.Empty(handler.Requests);
+    }
+
+    [Theory]
+    [InlineData("""{"materialId":5,"answer":"An answer.","citations":[{"excerpt":"Plants capture energy from sunlight."}]}""")]
+    [InlineData("""{"materialId":4,"answer":"An answer.","citations":[]}""")]
+    [InlineData("""{"materialId":4,"answer":"An answer.","citations":[{"excerpt":"short"}]}""")]
+    [InlineData("""{"materialId":4,"answer":42,"citations":[{"excerpt":"Plants capture energy from sunlight."}]}""")]
+    public async Task RejectsUnverifiableReplies(string payload)
+    {
+        var handler = new StubHandler(_ => StubHandler.Json(payload));
+        using var service = Fixtures.Service(handler);
+        var error = await Assert.ThrowsAsync<NativeApiException>(() =>
+            service.AskMaterialAsync(4, "What do plants do?", CancellationToken.None));
+        Assert.Equal(HttpStatusCode.BadGateway, error.Status);
     }
 }
 

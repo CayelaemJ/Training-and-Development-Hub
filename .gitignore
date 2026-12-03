@@ -63,3 +63,9 @@ artifacts/api-server/src/tests/integration/generated-accountability-chat.mjs
 artifacts/api-server/src/tests/integration/generated-demo-scale.mjs
 artifacts/api-server/src/tests/integration/generated-ai-credits.mjs
 artifacts/api-server/src/tests/integration/generated-profile.mjs
+
+# Local Android development outputs
+/native-apps/android/.gradle/
+/native-apps/android/.kotlin/
+/native-apps/android/local.properties
+/native-apps/android/**/build/

@@ -116,6 +116,15 @@ import CryptoKit
 import Security
 import UIKit
 
+// CABO API operations and signed uploads must stay at their supplied target.
+private final class NativeRedirectPolicy: NSObject, URLSessionTaskDelegate {
+    func urlSession(_ session: URLSession, task: URLSessionTask,
+                    willPerformHTTPRedirection response: HTTPURLResponse, newRequest request: URLRequest,
+                    completionHandler: @escaping @Sendable (URLRequest?) -> Void) {
+        completionHandler(nil)
+    }
+}
+
 // Native iOS sign-in uses the system-owned authentication browser session.
 // No WKWebView, password handling, or web-cookie copying.
 struct GuardianInvitation: Identifiable {
@@ -471,9 +480,21 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
     }()
     private let clientID = "cabo-ios"
     private let redirectScheme = "cabo-learninghub-ios"
+    private lazy var apiSession = URLSession(configuration: Self.apiConfiguration(),
+                                           delegate: NativeRedirectPolicy(), delegateQueue: nil)
     private var browserSession: ASWebAuthenticationSession?
     private var pendingVerifier: String?
     private var pendingState: String?
+
+    static func apiConfiguration() -> URLSessionConfiguration {
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.requestCachePolicy = .reloadIgnoringLocalCacheData
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.urlCredentialStorage = nil
+        return configuration
+    }
 
     private func randomBase64URL() -> String {
         var bytes = [UInt8](repeating: 0, count: 32)
@@ -545,6 +566,7 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
     }
 
     private func request(_ path: String, method: String = "GET", body: Data? = nil, authorized: Bool = true, idempotencyKey: String? = nil, timeoutInterval: TimeInterval = 12) async throws -> Data {
+        let generation = accountGeneration
         // URLComponents keeps the reading-offset query outside of URL path
         // encoding (appendingPathComponent would escape the '?' separator).
         let parts = path.split(separator: "?", maxSplits: 1, omittingEmptySubsequences: false)
@@ -570,9 +592,15 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
             guard let token = keychainToken() else { throw NSError(domain: "CABO", code: 401) }
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        let (data, response) = try await URLSession.shared.data(for: request)
+        let (data, response) = try await apiSession.data(for: request)
         guard let code = (response as? HTTPURLResponse)?.statusCode else { throw NSError(domain: "CABO", code: 0) }
-        if code == 401 {
+        try validateApiStatus(code, authorized: authorized, generation: generation)
+        return data
+    }
+
+    func validateApiStatus(_ code: Int, authorized: Bool, generation: Int) throws {
+        guard generation == accountGeneration else { throw CancellationError() }
+        if code == 401 && authorized {
             clearSupportStorage()
             clearToken()
             resetAccountState()
@@ -580,7 +608,6 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
             throw NSError(domain: "CABO", code: 401)
         }
         guard (200...299).contains(code) else { throw NSError(domain: "CABO", code: code) }
-        return data
     }
 
     private func exchange(code: String, verifier: String) async {
@@ -643,6 +670,7 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
     }
     func refresh() async {
         guard !busy else { return }
+        let generation = accountGeneration
         busy = true
         defer { busy = false }
         do {
@@ -922,6 +950,7 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
                     nextJourneyMilestones = Array(decodedJourney.milestones.prefix(100))
                     nextJourney = ["Learning stages: \(nextJourneyEntries.count)", "Milestones: \(nextJourneyMilestones.count)"]
                 }
+                guard generation == accountGeneration else { return }
                 if !nextSupportCourses.isEmpty { storeSupportCourses(nextSupportCourses) }
                 else { nextSupportCourses = loadSupportCourses() }
             }
@@ -929,7 +958,8 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
                 nextSchoolOperations = await loadSchoolOperations()
                 nextAssessmentWorkspaces = await loadAssessmentWorkspaces()
             }
-            // One of the nested requests may have cleared credentials after a 401.
+            // One of the nested requests may have ended the original account.
+            guard generation == accountGeneration else { return }
             guard keychainToken() != nil else { throw NSError(domain: "CABO", code: 401) }
             role = verifiedRole
             summary = nextSummary
@@ -968,6 +998,7 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
             canManageExamAssignments = nextCanManageExamAssignments
             status = "Connected securely to CABO"
         } catch {
+            guard generation == accountGeneration else { return }
             if keychainToken() == nil { clearSupportStorage() }
             resetAccountState()
             supportDrafts = loadSupportDrafts()
@@ -1514,6 +1545,7 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
     // size checks, upload intents, and final material authorization.
     func uploadMaterial(fileURL: URL, title: String) async throws {
         guard role != nil else { throw NSError(domain: "CABO", code: 401) }
+        let generation = accountGeneration
         let cleanTitle = title.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !cleanTitle.isEmpty, cleanTitle.count <= 200 else {
             throw NSError(domain: "CABO", code: 400,
@@ -1586,14 +1618,13 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
             guard let token = keychainToken() else { throw NSError(domain: "CABO", code: 401) }
             uploadRequest.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
         }
-        let uploadConfiguration = URLSessionConfiguration.ephemeral
-        uploadConfiguration.httpCookieStorage = nil
-        uploadConfiguration.httpShouldSetCookies = false
-        let uploadSession = URLSession(configuration: uploadConfiguration)
-        defer { uploadSession.invalidateAndCancel() }
-        let (_, uploadResponse) = try await uploadSession.upload(for: uploadRequest, fromFile: staged)
-        guard let uploadStatus = (uploadResponse as? HTTPURLResponse)?.statusCode,
-              (200...299).contains(uploadStatus) else {
+        let (_, uploadResponse) = try await apiSession.upload(for: uploadRequest, fromFile: staged)
+        guard generation == accountGeneration else { throw CancellationError() }
+        let uploadStatus = (uploadResponse as? HTTPURLResponse)?.statusCode ?? 0
+        if testUploadPath && uploadStatus == 401 {
+            try validateApiStatus(uploadStatus, authorized: true, generation: generation)
+        }
+        guard (200...299).contains(uploadStatus) else {
             throw NSError(domain: "CABO", code: 502,
                           userInfo: [NSLocalizedDescriptionKey: "The file upload was not accepted. Please retry."])
         }
@@ -2135,22 +2166,22 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
     func signOut() async {
         guard !busy else { return }
         busy = true
-        // Revoke server-side token while still available, then always clear it
-        // from Keychain even when the network is unavailable.
-        if let token = keychainToken() {
+        defer { busy = false }
+        let token = keychainToken()
+        clearSupportStorage()
+        clearToken()
+        resetAccountState()
+        status = "Signed out on this device."
+        // Clear shared-device state before attempting remote revocation.
+        if let token {
             var request = URLRequest(url: origin.appendingPathComponent("api/native/logout"))
             request.httpMethod = "POST"
             request.timeoutInterval = 6
             request.setValue("ios", forHTTPHeaderField: "X-CABO-Client")
             request.setValue(Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "ios", forHTTPHeaderField: "X-CABO-Client-Version")
             request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
-            _ = try? await URLSession.shared.data(for: request)
+            _ = try? await apiSession.data(for: request)
         }
-        clearSupportStorage()
-        clearToken()
-        resetAccountState()
-        status = "Signed out on this device."
-        busy = false
     }
 
     /// Clears every account-scoped value held in memory. Called on sign-out,

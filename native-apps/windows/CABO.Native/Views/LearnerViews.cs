@@ -5,6 +5,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.Storage.Pickers;
@@ -167,7 +168,57 @@ public sealed partial class MainWindow
         nextButton.Click += async (_, _) => await LoadNextAsync();
         var close = Ui.Button("Close material", (_, _) => reader.Children.Clear());
         reader.Children.Add(Ui.Card(title, text, Ui.Row(nextButton, close), status));
+        if (portal?.Role == "learner") reader.Children.Add(BuildMaterialQuestions(material.Id));
         await LoadNextAsync();
+    }
+
+    private Border BuildMaterialQuestions(int materialId)
+    {
+        var question = Ui.Input("Your question about this material", 2000, multiline: true);
+        question.MinWidth = 0;
+        question.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var reply = new StackPanel { Spacing = 8 };
+        var notice = Ui.Notice("Material search", "", InfoBarSeverity.Informational);
+        notice.IsOpen = false;
+        var ask = new Button { Content = "Find passages", MinHeight = 48, IsEnabled = false };
+        question.TextChanged += (_, _) => ask.IsEnabled = question.Text.Trim().Length >= 5;
+        ask.Click += async (_, _) =>
+        {
+            if (IsBusy) return;
+            var text = question.Text.Trim();
+            if (text.Length < 5) return;
+            ask.IsEnabled = false;
+            question.IsReadOnly = true;
+            reply.Children.Clear();
+            notice.Message = "Looking for relevant passages…";
+            notice.IsOpen = true;
+            NativeMaterialAnswer? answer = null;
+            var message = "";
+            var ok = await RunActionAsync(async token =>
+            {
+                try { answer = await service.AskMaterialAsync(materialId, text, token); }
+                catch (NativeApiException error) when (error.Status == HttpStatusCode.UnprocessableEntity)
+                {
+                    message = "No matching passages were found. Try a term from your notes or ask your teacher.";
+                }
+            }, "Could not search this material");
+            question.IsReadOnly = false;
+            ask.IsEnabled = true;
+            if (answer is null)
+            {
+                notice.Message = ok ? message : "The material search could not finish. You can try again.";
+                return;
+            }
+            notice.IsOpen = false;
+            reply.Children.Add(Ui.Body(answer.Answer));
+            reply.Children.Add(Ui.Heading("Passages from your material", 3));
+            foreach (var excerpt in answer.Excerpts) reply.Children.Add(Ui.Body(excerpt, selectable: true));
+        };
+        var help = Ui.Button("Ask my teacher for help", (_, _) => SelectSection(NativeSection.HelpRequests));
+        help.MinHeight = 48;
+        return Ui.Card(Ui.Heading("Ask about this material", 2),
+            Ui.Body("Use words from your notes and leave out personal details. Check important points with your teacher.", secondary: true),
+            question, ask, notice, reply, help);
     }
 
     private Border BuildUploadCard()

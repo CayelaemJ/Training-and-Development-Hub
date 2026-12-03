@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 // Jetpack Compose native screen; no WebView or embedded web application.
 // Learner resources come from CABO's permission-filtered existing endpoints.
 class MainActivity : ComponentActivity() {
-    private val api by lazy { NativeApi(this) }
+    private val api by lazy { NativeApi(this, ::onSessionExpired) }
     private val offlineDemoBuild = BuildConfig.BUILD_TYPE == "demo"
     private var demoActive by mutableStateOf(false)
     /** Section asked for by a shortcut or voice assistant; consumed by NativeHome. */
@@ -443,7 +443,7 @@ class MainActivity : ComponentActivity() {
                                             writtenExams = resources.exams)
                                     }
                                     catch (_: Exception) { status = "Exam workspace could not be loaded. Check your connection and try again." }
-                                    finally { busy = false; selectedWrittenExams = true }
+                                    finally { busy = false; selectedWrittenExams = screen != null }
                                 }
                             } else selectedWrittenExams = true
                         },
@@ -479,6 +479,25 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         shortcutSection(intent)?.let { requestedSection = it }
         if (intent.data?.scheme == "cabo-learninghub-android" && intent.data?.host == "auth") handleCallback(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!offlineDemoBuild && !demoActive &&
+            (screen != null || supportDrafts.isNotEmpty() || supportCourseOptions.isNotEmpty()) &&
+            !api.hasSession()) {
+            clearPrivateScreen()
+            status = "Session expired. Sign in again."
+        }
+    }
+
+    private fun onSessionExpired() {
+        runOnUiThread {
+            if (!demoActive && !api.hasSession()) {
+                clearPrivateScreen()
+                status = "Session expired. Sign in again."
+            }
+        }
     }
 
     private fun startSignIn() {
@@ -1262,26 +1281,50 @@ class MainActivity : ComponentActivity() {
             return
         }
         busy = true
+        val connected = !demoActive
+        clearPrivateScreen()
+        status = "Signed out on this device."
         lifecycleScope.launch {
-            if (!demoActive) {
-                api.clearSupportDrafts()
-                api.signOut()
+            try {
+                if (connected) api.signOut()
+            } finally {
+                busy = false
             }
-            resetTutor()
-            supportDrafts = emptyList()
-            supportCourseOptions = emptyList()
-            selectedSupportDraft = null
-            closeStudy()
-            demoActive = false
-            selectedSupportTicket = null
-            creatingSupportRequest = false
-            selectedAdmissions = false
-            supportTicket = null
-            supportGuidance = null
-            screen = null
-            status = "Signed out on this device."
-            busy = false
         }
+    }
+
+    private fun clearPrivateScreen() {
+        resetTutor()
+        studyBusy = false
+        closeStudy()
+        closeLearnerPassport()
+        closeEducationCommand()
+        closeSchoolIntelligence()
+        closeSchoolProgression()
+        selectedUploadUri = null
+        selectedUploadFileName = ""
+        selectedUploadTitle = ""
+        materialUploadMessage = null
+        selectedWrittenExams = false
+        managerCreatingExam = false
+        selectedAdmissions = false
+        selectedTutor = false
+        selectedDevelopmentPlan = false
+        supportDrafts = emptyList()
+        supportCourseOptions = emptyList()
+        selectedSupportDraft = null
+        selectedSupportTicket = null
+        creatingSupportRequest = false
+        supportTicket = null
+        supportReply = ""
+        supportTriageReason = "Reviewed by the assigned educator."
+        supportGuidance = null
+        supportMessage = null
+        supportFormMessage = null
+        testPassword = ""
+        requestedSection = null
+        demoActive = false
+        screen = null
     }
 
     private fun suggestedReply(draft: SupportGuidanceDraft?): String {

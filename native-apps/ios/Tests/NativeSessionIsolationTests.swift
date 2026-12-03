@@ -47,4 +47,41 @@ final class NativeSessionIsolationTests: XCTestCase {
         }
         XCTAssertTrue(session.materialAnswers.isEmpty)
     }
+
+    func testAPITransportDisablesCookiesCredentialsAndResponseCaching() {
+        let configuration = NativeSession.apiConfiguration()
+        XCTAssertFalse(configuration.httpShouldSetCookies)
+        XCTAssertNil(configuration.httpCookieStorage)
+        XCTAssertNil(configuration.urlCredentialStorage)
+        XCTAssertNil(configuration.urlCache)
+        XCTAssertEqual(configuration.requestCachePolicy, .reloadIgnoringLocalCacheData)
+    }
+
+    func testStaleResponsesDoNotResetTheNewAccount() {
+        let session = NativeSession()
+        let signedOutGeneration = session.accountGeneration
+        session.resetAccountState()
+        session.role = "parent"
+        session.summary = ["synthetic account"]
+
+        for status in [200, 401, 503] {
+            XCTAssertThrowsError(try session.validateApiStatus(status, authorized: true,
+                                                               generation: signedOutGeneration)) { error in
+                XCTAssertTrue(error is CancellationError)
+            }
+        }
+        XCTAssertEqual(session.role, "parent")
+        XCTAssertEqual(session.summary, ["synthetic account"])
+    }
+
+    func testUnauthenticatedRejectionDoesNotClearAccountState() {
+        let session = NativeSession()
+        session.role = "learner"
+        let generation = session.accountGeneration
+        XCTAssertThrowsError(try session.validateApiStatus(401, authorized: false, generation: generation)) { error in
+            XCTAssertEqual((error as NSError).code, 401)
+        }
+        XCTAssertEqual(session.accountGeneration, generation)
+        XCTAssertEqual(session.role, "learner")
+    }
 }

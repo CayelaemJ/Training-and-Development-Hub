@@ -46,7 +46,7 @@ public sealed partial class NativeLearningService : IDisposable
     private readonly Action<Uri> openBrowser;
     private readonly bool testLoginEnabled;
     private readonly object sessionLock = new();
-    private NativeSession? session;
+    private volatile NativeSession? session;
     private IReadOnlyList<OrganizationMembership>? membershipCache;
 
     /// <summary>Raised (possibly off the UI thread) when the server rejects the session.</summary>
@@ -283,11 +283,12 @@ public sealed partial class NativeLearningService : IDisposable
         {
             membershipCache = null;
             session = next;
-        }
-        try { store.Save(next); }
-        catch (Exception)
-        {
-            // Without secure storage the session lives only in memory for this run.
+            try { store.Save(next); }
+            catch (Exception)
+            {
+                // Without secure storage the new session lives only in memory.
+                try { store.Clear(); } catch (Exception) { }
+            }
         }
     }
 
@@ -304,7 +305,12 @@ public sealed partial class NativeLearningService : IDisposable
 
     public async Task SignOutAsync(CancellationToken cancellation)
     {
-        var current = session;
+        NativeSession? current;
+        lock (sessionLock)
+        {
+            current = session;
+            ClearLocalSession();
+        }
         if (current is not null)
         {
             try
@@ -318,36 +324,43 @@ public sealed partial class NativeLearningService : IDisposable
                 // Offline sign-out still removes the local DPAPI session.
             }
         }
-        ClearLocalSession();
     }
 
+    // Called only under sessionLock, including while clearing secure storage.
     private void ClearLocalSession()
     {
-        lock (sessionLock)
-        {
-            session = null;
-            membershipCache = null;
-        }
+        session = null;
+        membershipCache = null;
         try { store.Clear(); } catch (Exception) { }
     }
 
-    private void EndSession()
+    private void EndSession(NativeSession expected)
     {
-        var hadSession = session is not null;
-        ClearLocalSession();
-        if (hadSession) SessionEnded?.Invoke(this, EventArgs.Empty);
+        lock (sessionLock)
+        {
+            if (!ReferenceEquals(session, expected)) return;
+            ClearLocalSession();
+        }
+        SessionEnded?.Invoke(this, EventArgs.Empty);
     }
 
-    private string RequireToken()
+    private NativeSession RequireSession()
     {
-        var current = session;
-        if (current is null) throw new UnauthorizedAccessException("Sign-in required.");
+        var current = session ?? throw new UnauthorizedAccessException("Sign-in required.");
+        EnsureCurrentSession(current);
+        return current;
+    }
+
+    private void EnsureCurrentSession(NativeSession? current)
+    {
+        if (current is null) return;
+        if (!ReferenceEquals(session, current))
+            throw new UnauthorizedAccessException("The CABO account changed while the request was in progress.");
         if (current.ExpiresAt is { } expires && expires <= clock())
         {
-            EndSession();
+            EndSession(current);
             throw new UnauthorizedAccessException("Session expired.");
         }
-        return current.AccessToken;
     }
 
     // -------------------------------------------------------------- transport
@@ -359,6 +372,11 @@ public sealed partial class NativeLearningService : IDisposable
     /// </summary>
     internal async Task<JsonDocument> SendAsync(HttpMethod method, string path, object? body,
         CancellationToken cancellation, string? idempotencyKey = null, bool auth = true)
+        => await SendForSessionAsync(method, path, body, auth ? RequireSession() : null,
+            cancellation, idempotencyKey).ConfigureAwait(false);
+
+    private async Task<JsonDocument> SendForSessionAsync(HttpMethod method, string path, object? body,
+        NativeSession? current, CancellationToken cancellation, string? idempotencyKey = null)
     {
         if (path.StartsWith("/", StringComparison.Ordinal) || path.Contains("://", StringComparison.Ordinal) ||
             path.Contains("..", StringComparison.Ordinal))
@@ -367,9 +385,11 @@ public sealed partial class NativeLearningService : IDisposable
         var maxAttempts = method == HttpMethod.Get ? 2 : 1;
         for (var attempt = 1; ; attempt++)
         {
+            EnsureCurrentSession(current);
             using var request = new HttpRequestMessage(method, path);
             request.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
-            if (auth) request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RequireToken());
+            if (current is not null)
+                request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", current.AccessToken);
             if (idempotencyKey is not null) request.Headers.TryAddWithoutValidation("Idempotency-Key", idempotencyKey);
             if (body is not null) request.Content = JsonContent.Create(body, body.GetType());
 
@@ -381,21 +401,24 @@ public sealed partial class NativeLearningService : IDisposable
             }
             catch (HttpRequestException error)
             {
+                EnsureCurrentSession(current);
                 if (attempt < maxAttempts) { await Backoff(attempt, cancellation).ConfigureAwait(false); continue; }
                 throw new NativeOfflineException("CABO could not be reached.", error);
             }
             catch (TaskCanceledException error) when (!cancellation.IsCancellationRequested)
             {
+                EnsureCurrentSession(current);
                 if (attempt < maxAttempts) { await Backoff(attempt, cancellation).ConfigureAwait(false); continue; }
                 throw new NativeOfflineException("The CABO request timed out.", error);
             }
 
             using (response)
             {
+                EnsureCurrentSession(current);
                 var status = response.StatusCode;
-                if (status == HttpStatusCode.Unauthorized && auth)
+                if (status == HttpStatusCode.Unauthorized && current is not null)
                 {
-                    EndSession();
+                    EndSession(current);
                     throw new UnauthorizedAccessException("Session expired.");
                 }
                 if (status == HttpStatusCode.Forbidden) throw new NativeForbiddenException();
@@ -409,6 +432,7 @@ public sealed partial class NativeLearningService : IDisposable
                         response.Headers.RetryAfter?.Delta);
 
                 var bytes = await response.Content.ReadAsByteArrayAsync(cancellation).ConfigureAwait(false);
+                EnsureCurrentSession(current);
                 if (bytes.Length == 0) return JsonDocument.Parse("{}");
                 try
                 {
@@ -490,19 +514,31 @@ public sealed partial class NativeLearningService : IDisposable
     /// <summary>The caller's own school memberships, fetched once per session.</summary>
     public async Task<IReadOnlyList<OrganizationMembership>> MembershipsAsync(CancellationToken cancellation, bool refresh = false)
     {
-        var cached = membershipCache;
-        if (cached is not null && !refresh) return cached;
-        using var json = await GetAsync("api/organizations", cancellation).ConfigureAwait(false);
+        var current = RequireSession();
+        lock (sessionLock)
+        {
+            EnsureCurrentSession(current);
+            if (membershipCache is { } cached && !refresh) return cached;
+        }
+        using var json = await SendForSessionAsync(HttpMethod.Get, "api/organizations", null, current, cancellation)
+            .ConfigureAwait(false);
         var rows = NativeJson.Root(json.RootElement, 100)
             .Select(r => new OrganizationMembership(NativeJson.Int(r, "id"), NativeJson.Str(r, "name", 200),
                 NativeJson.Str(r, "role", 40)))
             .Where(m => m.Id > 0 && m.Name.Length > 0 && m.Role.Length > 0)
             .Take(MaxOrganizations).ToArray();
-        membershipCache = rows;
+        lock (sessionLock)
+        {
+            EnsureCurrentSession(current);
+            membershipCache = rows;
+        }
         return rows;
     }
 
-    public void InvalidateCaches() => membershipCache = null;
+    public void InvalidateCaches()
+    {
+        lock (sessionLock) membershipCache = null;
+    }
 
     // --------------------------------------------------------------- learner
 
@@ -574,6 +610,36 @@ public sealed partial class NativeLearningService : IDisposable
             throw new InvalidOperationException("Invalid material page.");
         var title = NativeJson.Str(root, "title", 200);
         return new NativeMaterialPage(id, title.Length == 0 ? "Study material" : title, body, offset, next);
+    }
+
+    public async Task<NativeMaterialAnswer> AskMaterialAsync(int materialId, string question,
+        CancellationToken cancellation)
+    {
+        var clean = question.Trim();
+        if (materialId <= 0 || clean.Length is < 5 or > 2000)
+            throw new ArgumentException("Enter a question of 5 to 2,000 characters about this material.");
+
+        using var json = await SendAsync(HttpMethod.Post, $"api/materials/{materialId}/ask",
+            new { question = clean }, cancellation).ConfigureAwait(false);
+        var root = json.RootElement;
+        var answer = NativeJson.Str(root, "answer", 5001);
+        var citations = NativeJson.Arr(root, "citations", 5).ToArray();
+        if (!NativeJson.Has(root, "materialId", out var id) || id.ValueKind != JsonValueKind.Number ||
+            !id.TryGetInt32(out var replyId) || replyId != materialId ||
+            !NativeJson.Has(root, "answer", out var text) || text.ValueKind != JsonValueKind.String ||
+            answer.Length is < 1 or > 5000 || citations.Length is < 1 or > 4)
+            throw new NativeApiException(HttpStatusCode.BadGateway, "Unexpected material answer.");
+
+        var excerpts = new List<string>(citations.Length);
+        foreach (var citation in citations)
+        {
+            var excerpt = NativeJson.Str(citation, "excerpt", 501);
+            if (!NativeJson.Has(citation, "excerpt", out var value) || value.ValueKind != JsonValueKind.String ||
+                excerpt.Length is < 20 or > 500)
+                throw new NativeApiException(HttpStatusCode.BadGateway, "Unexpected material citation.");
+            excerpts.Add(excerpt);
+        }
+        return new NativeMaterialAnswer(answer, excerpts.AsReadOnly());
     }
 
     public async Task<IReadOnlyList<NativeQuizSummary>> QuizzesAsync(CancellationToken cancellation)
@@ -736,9 +802,10 @@ public sealed partial class NativeLearningService : IDisposable
         if (content.LongLength == 0) throw new ArgumentException("The selected file is empty.");
         if (content.LongLength > MaxMaterialBytes) throw new ArgumentException("Files must be 30 MB or smaller.");
 
+        var current = RequireSession();
         string uploadUrl, objectPath;
-        using (var intent = await SendAsync(HttpMethod.Post, "api/storage/uploads/request-url",
-                   new { name, size = content.LongLength, contentType, allowAiReading = false }, cancellation)
+        using (var intent = await SendForSessionAsync(HttpMethod.Post, "api/storage/uploads/request-url",
+                   new { name, size = content.LongLength, contentType, allowAiReading = false }, current, cancellation)
                    .ConfigureAwait(false))
         {
             uploadUrl = NativeJson.Str(intent.RootElement, "uploadURL", 4000);
@@ -749,9 +816,10 @@ public sealed partial class NativeLearningService : IDisposable
 
         using (var put = new HttpRequestMessage(HttpMethod.Put, target))
         {
+            EnsureCurrentSession(current);
             put.Content = new ByteArrayContent(content);
             put.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
-            if (sendBearer) put.Headers.Authorization = new AuthenticationHeaderValue("Bearer", RequireToken());
+            if (sendBearer) put.Headers.Authorization = new AuthenticationHeaderValue("Bearer", current.AccessToken);
             HttpResponseMessage response;
             try
             {
@@ -764,12 +832,19 @@ public sealed partial class NativeLearningService : IDisposable
             }
             using (response)
             {
+                EnsureCurrentSession(current);
+                if (sendBearer && response.StatusCode == HttpStatusCode.Unauthorized)
+                {
+                    EndSession(current);
+                    throw new UnauthorizedAccessException("Session expired.");
+                }
                 if (!response.IsSuccessStatusCode)
                     throw new NativeApiException(response.StatusCode, "The file upload was not accepted.");
             }
         }
 
-        using var saved = await SendAsync(HttpMethod.Post, "api/materials", new { title, objectPath }, cancellation)
+        using var saved = await SendForSessionAsync(HttpMethod.Post, "api/materials", new { title, objectPath },
+                current, cancellation)
             .ConfigureAwait(false);
         var id = NativeJson.Int(saved.RootElement, "id");
         var savedTitle = NativeJson.Str(saved.RootElement, "title", 200);

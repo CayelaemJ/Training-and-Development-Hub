@@ -21,6 +21,7 @@ public sealed record OrganizationMembership(int Id, string Name, string Role);
 // ---- Learner ------------------------------------------------------------
 public record NativeMaterialSummary(int Id, string Title);
 public record NativeMaterialPage(int Id, string Title, string Text, int Offset, int? NextOffset);
+public record NativeMaterialAnswer(string Answer, IReadOnlyList<string> Excerpts);
 
 public record NativeQuizSummary(int Id, string Title, int QuestionCount, double? LatestScore);
 public record NativeQuizQuestion(string Prompt, IReadOnlyList<string> Options);
