@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, varchar, real } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, varchar, real } from "drizzle-orm/pg-core";
 import { usersTable } from "./auth";
 import { writtenExamsTable, writtenExamAttemptsTable } from "./writtenExams";
 
@@ -59,6 +59,22 @@ export const assignmentSubmissionsTable = pgTable("assignment_submissions",{
  attemptId:integer("attempt_id").notNull().references(()=>writtenExamAttemptsTable.id,{onDelete:"cascade"}),
  submittedAt:timestamp("submitted_at",{withTimezone:true}).notNull().defaultNow()
 },t=>[uniqueIndex("assignment_submissions_attempt_unique").on(t.attemptId),index("assignment_submissions_assignment_idx").on(t.assignmentId)]);
+export type EducatorWrittenResult = {
+ marks: { awardedMarks: number; maxMarks: number; feedback: string }[];
+ awardedMarks: number;
+ maxMarks: number;
+ percentage: number;
+};
+export const educatorWrittenSubmissionsTable = pgTable("educator_written_submissions", {
+ id: serial("id").primaryKey(),
+ assignmentId: integer("assignment_id").notNull().references(() => examAssignmentsTable.id, {onDelete:"cascade"}),
+ learnerId: varchar("learner_id").notNull().references(() => usersTable.id, {onDelete:"cascade"}),
+ answers: jsonb("answers").$type<string[]>().notNull(),
+ submittedAt: timestamp("submitted_at", {withTimezone:true}).notNull().defaultNow(),
+ result: jsonb("result").$type<EducatorWrittenResult>(),
+ reviewedAt: timestamp("reviewed_at", {withTimezone:true}),
+ reviewedBy: varchar("reviewed_by").references(() => usersTable.id),
+}, t => [uniqueIndex("educator_written_one_submission").on(t.assignmentId, t.learnerId)]);
 export const assessorOverridesTable=pgTable("assessor_overrides",{
  id:serial("id").primaryKey(),
  submissionId:integer("submission_id").notNull().references(()=>assignmentSubmissionsTable.id,{onDelete:"cascade"}),
