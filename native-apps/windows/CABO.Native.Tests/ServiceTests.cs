@@ -11,7 +11,7 @@ namespace CABO.Native.Tests;
 
 public class AuthenticationAndTransportTests
 {
-    private const string OtherToken = "tok_abcdef1234567890abcdefghijklmnop";
+    private static readonly string OtherToken = new('b', 64);
 
     private static void AcceptOtherSession(NativeLearningService service)
     {
