@@ -53,7 +53,7 @@ test("bad org ids and self-report routes fail closed under strict gating",()=>{
  assert.equal(identifyCountryScopedSchoolRoute("/reports/me",["1","2"]).kind,"invalid");
  for(const sensitive of ["/institution-records/me","/institution-records/transfers",
  "/guardian-relationships","/learner-journey/me","/native/mobile/parent/reports",
- "/my-assignments","/learner-passport/me","/school/attendance/me",
+ "/my-assignments","/my-assignment-results","/learner-passport/me","/school/attendance/me",
  "/school-stages/me","/report-issuance/me",
  "/materials","/quizzes/1/attempts","/written-exams","/assignments/4/exam",
  "/storage/uploads/request-url","/admissions/applications/me"])
@@ -87,7 +87,7 @@ test("case-insensitive and trailing-slash Express routes cannot bypass country p
  for(const path of [
   "/INSTITUTION-RECORDS/ME","/INSTITUTION-RECORDS/ME/",
   "/Development-Plans/Draft/","/DEVELOPMENT/OVERVIEW/",
-  "/DASHBOARD/","/%69nstitution-records/me",
+  "/DASHBOARD/","/MY-ASSIGNMENT-RESULTS/","/%69nstitution-records/me",
   "/ORGANIZATIONS/5/TRANSFERS/INCOMING/",
   "/ORGANIZATIONS/5/TRANSFERS/9/DECISION/",
  ]) assert.equal(identifyCountryScopedSchoolRoute(path,undefined).kind,"unscoped_sensitive",path);
