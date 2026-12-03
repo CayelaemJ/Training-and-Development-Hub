@@ -18,7 +18,7 @@ let created = false;
 let testDeleted = false;
 let teacher = false;
 let savedFramework;
-let uploadConsent;
+let uploadRequest;
 let readingQuery;
 const ticket = {
   id: 1,
@@ -53,7 +53,7 @@ await page.route("**/api/**", async (route) => {
     return;
   }
   if (path === "/api/storage/uploads/request-url") {
-    uploadConsent = route.request().postDataJSON().allowAiReading;
+    uploadRequest = route.request().postDataJSON();
     await route.fulfill({
       status: 200,
       contentType: "application/json",
@@ -330,13 +330,15 @@ try {
         "# Fractions\nEquivalent fractions have the same value.",
       ),
     });
-  await page.getByRole("checkbox").check();
+  assert.equal(await page.getByRole("checkbox").count(), 0);
+  await page.getByText("Use documents with selectable text.", { exact: false }).waitFor();
   await page.getByTestId("button-upload-save").click();
   await page
     .getByRole("alert")
     .filter({ hasText: "Some pages could not be read. Try a clearer copy." })
     .waitFor();
-  assert.equal(uploadConsent, true);
+  assert.ok(uploadRequest);
+  assert.notEqual(uploadRequest.allowAiReading, true);
   assert.ok(
     (await page.getByTestId("input-material-title").inputValue()).includes(
       "notes",
@@ -353,7 +355,7 @@ try {
   assert.equal(testDeleted, true);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: learner help form, queue/detail, guidance fallback, Learning DNA, passport download, 390px mobile layout, paginated passport history, school-scoped accountability, preserved framework revisions, school-scoped curriculum reading and source links, six axe accessibility rules, upload consent and friendly errors with retained input, test deletion cancellation and confirmation, no browser runtime errors. API fixtures are synthetic.",
+    "PASS: learner help form, queue/detail, guidance fallback, Learning DNA, passport download, 390px mobile layout, paginated passport history, school-scoped accountability, preserved framework revisions, school-scoped curriculum reading and source links, six axe accessibility rules, local-only upload and friendly errors with retained input, test deletion cancellation and confirmation, no browser runtime errors. API fixtures are synthetic.",
   );
 } catch (error) {
   console.error((await page.locator("body").innerText()).slice(-6000));
