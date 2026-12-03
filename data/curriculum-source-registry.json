@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "verifiedOn": "2026-12-03",
+  "purpose": "Discovery catalogue of official publication pages. Entries do not grant document reuse or indexing permission.",
+  "sources": [
+    {
+      "id": "za-dbe-ncs",
+      "country": "ZA",
+      "curriculum": "NCS",
+      "kind": "framework",
+      "authority": "South African Department of Basic Education",
+      "scope": ["Foundation R–3", "Intermediate 4–6", "Senior 7–9", "FET 10–12"],
+      "url": "https://www.education.gov.za/Curriculum/CurriculumAssessmentPolicyStatements/tabid/419/Default.aspx",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "za-dbe-caps",
+      "country": "ZA",
+      "curriculum": "CAPS",
+      "kind": "subject_policies",
+      "authority": "South African Department of Basic Education",
+      "scope": ["Foundation R–3", "Intermediate 4–6", "Senior 7–9", "FET 10–12", "Subject amendments and errata"],
+      "url": "https://www.education.gov.za/Curriculum/CurriculumAssessmentPolicyStatements/tabid/420/Default.aspx",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "za-dbe-atp-2026",
+      "country": "ZA",
+      "curriculum": "CAPS",
+      "kind": "implementation_circular",
+      "authority": "South African Department of Basic Education",
+      "scope": ["2026 academic year", "S19 of 2025 and annexures"],
+      "url": "https://www.education.gov.za/Portals/0/Documents/Publications/2026/Circulars/Circular%20S19%20of%202025%20and%20Annexures.pdf",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "za-dbe-assessment",
+      "country": "ZA",
+      "curriculum": "NCS",
+      "kind": "assessment_policies",
+      "authority": "South African Department of Basic Education",
+      "scope": ["National Protocol for Assessment", "Programme and promotion requirements"],
+      "url": "https://www.education.gov.za/Resources/Policies.aspx",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "za-dbe-nsc",
+      "country": "ZA",
+      "curriculum": "NCS",
+      "kind": "qualification",
+      "authority": "South African Department of Basic Education",
+      "scope": ["National Senior Certificate", "School-based, practical and oral assessments"],
+      "url": "https://www.education.gov.za/Curriculum/NationalSeniorCertificate%28NSC%29Examinations/FAQsonExams.aspx",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "za-dbe-sias",
+      "country": "ZA",
+      "curriculum": "NCS",
+      "kind": "inclusive_education_policy",
+      "authority": "South African Department of Basic Education",
+      "scope": ["Screening, Identification, Assessment and Support", "Inclusive education"],
+      "url": "https://www.education.gov.za/Programmes/InclusiveEducation.aspx",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "bw-ministry-basic-education",
+      "country": "BW",
+      "curriculum": "Botswana national curricula",
+      "kind": "curriculum_authority",
+      "authority": "Botswana Ministry of Child Welfare and Basic Education",
+      "scope": ["Pre-primary", "Primary Standards 1–7", "Junior Secondary", "Senior Secondary", "Special education"],
+      "url": "https://www.gov.bw/ministries/ministry-child-welfare-and-basic-education",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "bw-bec-qualifications",
+      "country": "BW",
+      "curriculum": "Botswana national curricula",
+      "kind": "qualifications_catalogue",
+      "authority": "Botswana Examinations Council",
+      "scope": ["PSLE", "JCE", "BGCSE"],
+      "url": "https://www.bec.co.bw/",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "bw-bec-jce-syllabi",
+      "country": "BW",
+      "curriculum": "Botswana national curricula",
+      "kind": "assessment_syllabi",
+      "authority": "Botswana Examinations Council",
+      "scope": ["Junior Secondary", "JCE"],
+      "url": "https://www.bec.co.bw/index.php/qualifications-programmes/jce-products/jce-assessment/download-syllabi",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "bw-bec-bsse-syllabi",
+      "country": "BW",
+      "curriculum": "BSSE",
+      "kind": "syllabi_catalogue",
+      "authority": "Botswana Examinations Council",
+      "scope": ["Senior Secondary", "BSSE subject syllabi"],
+      "url": "https://www.bec.co.bw/index.php/component/sppagebuilder/?id=260&view=page",
+      "ingestionStatus": "discovery_only"
+    },
+    {
+      "id": "bw-bec-bsse-assessments",
+      "country": "BW",
+      "curriculum": "BSSE",
+      "kind": "assessment_catalogue",
+      "authority": "Botswana Examinations Council",
+      "scope": ["Senior Secondary", "BSSE assessment"],
+      "url": "https://www.bec.co.bw/index.php/component/sppagebuilder/?id=259&view=page",
+      "ingestionStatus": "discovery_only"
+    }
+  ]
+}

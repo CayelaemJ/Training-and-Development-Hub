@@ -14,7 +14,7 @@ Attach evidence-backed schedules for access control, MFA for privileged users, e
 Institution and CABO allocate responsibility for notices, POPIA section 35 authorisations/exceptions, guardian checks, safeguarding and subject-access handling. No employer disclosure of historical minor records as a default.
 
 ## Providers and international transfers
-List every actual subprocessor, purpose, jurisdiction, onward transfers and transfer safeguards; agree notice/objection process and restrictions on new vendors. No AI vendor training on institution records except if legally approved and explicitly contracted.
+List every actual subprocessor, purpose, jurisdiction, onward transfers and transfer safeguards. Agree on notice, objections and restrictions on new vendors. CABO and its providers must never use children's personal information or identifiable learner records to train or fine-tune models or populate shared AI knowledge collections. Vendor training on other institution-controlled records requires legal approval and written authorization in the contract.
 
 ## Assistance and incidents
 Promptly notify the institution of suspected compromise, preserve evidence, support POPIA section 22 risk assessment/notifications, cooperate with information-access requests, and document escalation contacts. Define concrete reporting times contractually only after operational ability is confirmed.
