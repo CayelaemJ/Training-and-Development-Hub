@@ -17,6 +17,7 @@ import { queueResultNotices } from "../../lib/resultNotices";
 import { currentNoticeAuthorization } from "../../lib/currentNotificationAuthorization";
 import { escalationDecision, caseView, effectiveRank, transitionAllowed, effectiveSeverity, initialLevel, responseMetrics } from "../../lib/accountabilityPolicy";
 import { dailyEventId } from "../../lib/resultNotices";
+import { sweepOverdue } from "../../lib/accountabilityService";
 
 const statementCount = await createSchemaFromDrizzle();
 console.log(`# schema: ${statementCount} statements generated from lib/db/src/schema`);
@@ -168,6 +169,17 @@ try {
     assert.equal(full.data.view, "full");
     assert.equal(full.data.events[0].action, "created");
   });
+  await check("losing school membership revokes both a former handler's assignment and a reporter's access", async () => {
+    await engine.exec(`DELETE FROM organization_members WHERE organization_id=1 AND user_id IN ('gradehead-1','learner-1')`);
+    try {
+      assert.equal((await call("gradehead-1", "GET", `${cases()}/${learnerCase}`)).status, 404);
+      assert.equal((await call("gradehead-1", "POST", `${cases()}/${learnerCase}/actions`, { action: "acknowledge" })).status, 404);
+      assert.equal((await call("learner-1", "GET", `${cases()}/${learnerCase}`)).status, 404);
+      assert.equal((await call("gradehead-1", "POST", cases(), { kind: "data_incident", severity: "high", summary: "A synthetic data incident report." })).status, 403);
+    } finally {
+      await engine.exec(`INSERT INTO organization_members(organization_id,user_id,role) VALUES (1,'gradehead-1','teacher'),(1,'learner-1','learner')`);
+    }
+  });
   await check("the person a case is about cannot see or handle it, even with rank", async () => {
     const r = await call("owner-1", "POST", cases(), { kind: "conduct", severity: "medium", summary: "Complaint about how a staff member spoke to a class.", subjectUserId: "head-1" });
     assert.equal(r.status, 201);
@@ -202,7 +214,11 @@ try {
     await engine.exec(`UPDATE accountability_cases SET acknowledge_due_at = now() - interval '1 minute' WHERE id=${r.data.id}`);
     const [before] = await rows(`SELECT assigned_to FROM accountability_cases WHERE id=${r.data.id}`);
     assert.equal(before.assigned_to, "gradehead-1");
+    assert.equal((await call("stranger", "GET", `${cases()}/${r.data.id}`)).status, 404);
     await call("head-1", "GET", cases());
+    assert.equal((await rows(`SELECT escalation_level FROM accountability_cases WHERE id=${r.data.id}`))[0].escalation_level, 0,
+      "HTTP reads never run the sweep");
+    await sweepOverdue(1);
     const [after] = await rows(`SELECT escalation_level, assigned_to, acknowledge_due_at > now() AS fresh FROM accountability_cases WHERE id=${r.data.id}`);
     assert.equal(after.escalation_level, 1);
     assert.ok(["owner-1", "head-1"].includes(after.assigned_to));
@@ -215,7 +231,7 @@ try {
     assert.equal(dash.data.regime.code, "ZA");
     assert.equal((await call("teacher-1", "GET", "/organizations/1/accountability/dashboard")).status, 404);
     // Running the sweep again does not escalate the same miss twice.
-    await call("head-1", "GET", cases());
+    await sweepOverdue(1);
     const [again] = await rows(`SELECT escalation_level FROM accountability_cases WHERE id=${r.data.id}`);
     assert.equal(again.escalation_level, 1);
   });
@@ -271,6 +287,14 @@ try {
     const notes = await rows(`SELECT e.note FROM accountability_case_events e JOIN accountability_cases c ON c.id=e.case_id WHERE c.source_message_id=${heldId} AND e.action='note'`);
     assert.match(notes[0].note, /hidden in class chat: Shared a phone number/);
   });
+  await check("staff messages are screened and need a different moderator to release", async () => {
+    const posted = await call("teacher-1", "POST", msgs(), { body: "This synthetic message includes a link to www.example.com." });
+    assert.equal(posted.status, 201);
+    assert.equal(posted.data.status, "held");
+    assert.equal((await call("teacher-1", "POST", `${msgs()}/${posted.data.id}/moderate`, { action: "approve", reason: "Reviewed independently" })).status, 403);
+    assert.ok(!(await call("learner-1", "GET", msgs())).data.messages.some((m: any) => m.id === posted.data.id));
+    assert.equal((await call("head-1", "POST", `${msgs()}/${posted.data.id}/moderate`, { action: "hide", reason: "The link is unapproved" })).status, 200);
+  });
   await check("reports open one case per message and urgent reports hide the message", async () => {
     const posted = await call("learner-1", "POST", msgs(), { body: "You are so slow at maths." });
     const id = posted.data.id;
@@ -282,6 +306,15 @@ try {
     const [m] = await rows(`SELECT status FROM class_chat_messages WHERE id=${id}`);
     assert.equal(m.status, "held");
     assert.equal((await call("learner-3", "POST", `${msgs()}/${id}/report`, { reason: "bullying" })).status, 404);
+  });
+  await check("simultaneous reports produce a single case and linked records", async () => {
+    const posted = await call("learner-1", "POST", msgs(), { body: "This is a synthetic report fixture." });
+    const id = posted.data.id;
+    const results = await Promise.all(["learner-2", "teacher-1"].map(reporter =>
+      call(reporter, "POST", `${msgs()}/${id}/report`, { reason: "inappropriate" })));
+    assert.deepEqual(results.map(result => result.status), [202, 202]);
+    const result = await rows(`SELECT COUNT(DISTINCT c.id)::int AS cases, COUNT(r.id)::int AS reports FROM accountability_cases c JOIN class_chat_reports r ON r.case_id=c.id WHERE c.source_message_id=${id}`);
+    assert.deepEqual(result, [{ cases: 1, reports: 2 }]);
   });
   await check("teachers can pause a learner; paused learners cannot post", async () => {
     assert.equal((await call("teacher-1", "PUT", `/organizations/1/chat/channels/${channel}/mutes/teacher-2`, { minutes: 10, reason: "test" })).status, 400);

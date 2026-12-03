@@ -12,7 +12,7 @@ import {
 } from "../lib/accountabilityPolicy";
 import { leadershipRanks } from "../lib/hierarchyPolicy";
 import { memberContext, isVerifiedGuardianAt, regimeForOrganization } from "../lib/schoolMembership";
-import { openCase, recordEvent, sweepOverdue, chooseOwner } from "../lib/accountabilityService";
+import { openCase, recordEvent, chooseOwner } from "../lib/accountabilityService";
 import { describeRegime } from "../lib/jurisdictionPolicy";
 import { auditSuperadmin } from "../lib/platformAudit";
 
@@ -20,8 +20,14 @@ const router: IRouter = Router();
 const positive = z.coerce.number().int().positive();
 
 function signedIn(req: Request, res: Response): string | null {
+  res.setHeader("Cache-Control", "private, no-store");
   if (!req.isAuthenticated()) { res.status(401).json({ error: "Sign in required" }); return null; }
   return req.user!.id;
+}
+
+async function caseAccess(organizationId: number, userId: string) {
+  const ctx = await memberContext(organizationId, userId);
+  return { ...ctx, verifiedGuardian: !ctx.orgRole && !ctx.superadmin && await isVerifiedGuardianAt(organizationId, userId) };
 }
 
 const createBody = z.object({
@@ -80,8 +86,8 @@ router.post("/organizations/:orgId/accountability/cases", async (req, res) => {
   const org = positive.safeParse(req.params.orgId);
   const body = createBody.safeParse(req.body);
   if (!org.success || !body.success) { res.status(400).json({ error: "Choose a kind and severity and describe the concern in at least 10 characters." }); return; }
-  const ctx = await memberContext(org.data, userId);
-  const verifiedGuardian = !ctx.orgRole && await isVerifiedGuardianAt(org.data, userId);
+  const ctx = await caseAccess(org.data, userId);
+  const { verifiedGuardian } = ctx;
   if (!mayRaise(body.data.kind, { ...ctx, verifiedGuardian })) { res.status(403).json({ error: "You cannot raise this kind of case for this school." }); return; }
   if (ctx.superadmin) await auditSuperadmin(userId, "accountability_case_create", org.data);
   // The person a case is about must belong to this school (or be one of the
@@ -106,10 +112,9 @@ router.post("/organizations/:orgId/accountability/cases", async (req, res) => {
 router.get("/organizations/:orgId/accountability/cases", async (req, res) => {
   const userId = signedIn(req, res); if (!userId) return;
   const org = positive.safeParse(req.params.orgId); if (!org.success) { res.sendStatus(400); return; }
-  res.setHeader("Cache-Control", "private, no-store");
-  const ctx = await memberContext(org.data, userId);
-  if (!ctx.orgRole && !ctx.superadmin && !await isVerifiedGuardianAt(org.data, userId)) { res.sendStatus(404); return; }
-  await sweepOverdue(org.data);
+  const ctx = await caseAccess(org.data, userId);
+  if (!ctx.orgRole && !ctx.superadmin && !ctx.verifiedGuardian) { res.sendStatus(404); return; }
+  if (ctx.superadmin) await auditSuperadmin(userId, "accountability_case_list", org.data);
   const rows = await db.select().from(accountabilityCasesTable).where(eq(accountabilityCasesTable.organizationId, org.data))
     .orderBy(desc(accountabilityCasesTable.createdAt)).limit(300);
   const now = new Date();
@@ -122,11 +127,10 @@ router.get("/organizations/:orgId/accountability/cases/:caseId", async (req, res
   const userId = signedIn(req, res); if (!userId) return;
   const org = positive.safeParse(req.params.orgId), id = positive.safeParse(req.params.caseId);
   if (!org.success || !id.success) { res.sendStatus(400); return; }
-  res.setHeader("Cache-Control", "private, no-store");
-  await sweepOverdue(org.data);
+  const ctx = await caseAccess(org.data, userId);
+  if (!ctx.orgRole && !ctx.superadmin && !ctx.verifiedGuardian) { res.sendStatus(404); return; }
   const [c] = await db.select().from(accountabilityCasesTable)
     .where(and(eq(accountabilityCasesTable.id, id.data), eq(accountabilityCasesTable.organizationId, org.data))).limit(1);
-  const ctx = await memberContext(org.data, userId);
   const view = c ? caseView(ctx, c) : "none";
   if (!c || view === "none") { res.sendStatus(404); return; }
   if (view === "reporter") { res.json(reporterProjection(c)); return; }
@@ -145,6 +149,8 @@ router.post("/organizations/:orgId/accountability/cases/:caseId/actions", async 
   const org = positive.safeParse(req.params.orgId), id = positive.safeParse(req.params.caseId), body = actionBody.safeParse(req.body);
   if (!org.success || !id.success || !body.success) { res.sendStatus(400); return; }
   const ctx = await memberContext(org.data, userId);
+  if (!ctx.orgRole && !ctx.superadmin) { res.sendStatus(404); return; }
+  if (ctx.superadmin) await auditSuperadmin(userId, "accountability_case_action", org.data);
   const result = await db.transaction(async tx => {
     const [c] = await tx.select().from(accountabilityCasesTable)
       .where(and(eq(accountabilityCasesTable.id, id.data), eq(accountabilityCasesTable.organizationId, org.data))).for("update").limit(1);
@@ -186,7 +192,6 @@ router.post("/organizations/:orgId/accountability/cases/:caseId/actions", async 
     return { status: 200 as const };
   });
   if (result.status !== 200) { res.status(result.status).json(result.status === 404 ? {} : { error: result.error }); return; }
-  if (ctx.superadmin) await auditSuperadmin(userId, "accountability_case_action", org.data);
   res.json({ ok: true });
 });
 
@@ -197,6 +202,7 @@ router.get("/organizations/:orgId/accountability/owners", async (req, res) => {
   if (!org.success || !level.success) { res.sendStatus(400); return; }
   const ctx = await memberContext(org.data, userId);
   if (!ctx.superadmin && effectiveRank(ctx) < LEVELS[0].minRank) { res.sendStatus(404); return; }
+  if (ctx.superadmin) await auditSuperadmin(userId, "accountability_owner_lookup", org.data);
   const first = await chooseOwner(db, org.data, level.data, []);
   res.json({ level: level.data, title: LEVELS[level.data].title, suggested: first });
 });
@@ -205,10 +211,9 @@ router.get("/organizations/:orgId/accountability/owners", async (req, res) => {
 router.get("/organizations/:orgId/accountability/dashboard", async (req, res) => {
   const userId = signedIn(req, res); if (!userId) return;
   const org = positive.safeParse(req.params.orgId); if (!org.success) { res.sendStatus(400); return; }
-  res.setHeader("Cache-Control", "private, no-store");
   const ctx = await memberContext(org.data, userId);
   if (!ctx.superadmin && effectiveRank(ctx) < leadershipRanks.deputy_headmaster) { res.sendStatus(404); return; }
-  await sweepOverdue(org.data);
+  if (ctx.superadmin) await auditSuperadmin(userId, "accountability_dashboard_read", org.data);
   const now = new Date();
   const rows = await db.select().from(accountabilityCasesTable).where(eq(accountabilityCasesTable.organizationId, org.data)).limit(2000);
   const escalations = await db.select({ caseId: accountabilityCaseEventsTable.caseId, note: accountabilityCaseEventsTable.note })

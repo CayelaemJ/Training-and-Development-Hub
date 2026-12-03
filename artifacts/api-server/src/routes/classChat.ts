@@ -17,20 +17,23 @@ import { effectiveRank } from "../lib/accountabilityPolicy";
 import { leadershipRanks } from "../lib/hierarchyPolicy";
 import { memberContext, regimeForOrganization } from "../lib/schoolMembership";
 import { openCase, recordEvent } from "../lib/accountabilityService";
+import { auditSuperadmin } from "../lib/platformAudit";
 
 const router: IRouter = Router();
 const positive = z.coerce.number().int().positive();
 
 function signedIn(req: Request, res: Response): string | null {
+  res.setHeader("Cache-Control", "private, no-store");
   if (!req.isAuthenticated()) { res.status(401).json({ error: "Sign in required" }); return null; }
   return req.user!.id;
 }
 
-async function participant(organizationId: number, courseId: number, userId: string): Promise<ChatParticipant & { leader: boolean }> {
+async function participant(organizationId: number, courseId: number, userId: string, action?: string): Promise<ChatParticipant> {
   const ctx = await memberContext(organizationId, userId);
   const [course] = await db.select({ id: academicCoursesTable.id }).from(academicCoursesTable)
     .where(and(eq(academicCoursesTable.id, courseId), eq(academicCoursesTable.organizationId, organizationId))).limit(1);
-  if (!course || (!ctx.orgRole && !ctx.superadmin)) return { isLearner: false, isAssignedStaff: false, isSchoolLeader: false, leader: false };
+  if (!course || (!ctx.orgRole && !ctx.superadmin)) return { isLearner: false, isAssignedStaff: false, isSchoolLeader: false };
+  if (ctx.superadmin && action) await auditSuperadmin(userId, action, organizationId);
   const [enrolled, assigned] = await Promise.all([
     db.select({ id: courseEnrollmentsTable.id }).from(courseEnrollmentsTable)
       .where(and(eq(courseEnrollmentsTable.courseId, courseId), eq(courseEnrollmentsTable.userId, userId))).limit(1),
@@ -39,7 +42,7 @@ async function participant(organizationId: number, courseId: number, userId: str
   ]);
   const leader = !!ctx.superadmin || effectiveRank(ctx) >= leadershipRanks.head_of_department;
   const staffRole = ["owner", "admin", "teacher", "assessor"].includes(ctx.orgRole ?? "");
-  return { isLearner: !!enrolled.length && !staffRole, isAssignedStaff: !!assigned.length && staffRole, isSchoolLeader: leader, leader };
+  return { isLearner: !!enrolled.length && ctx.orgRole === "learner", isAssignedStaff: !!assigned.length && staffRole, isSchoolLeader: leader };
 }
 
 async function channelFor(organizationId: number, channelId: number) {
@@ -52,9 +55,9 @@ async function channelFor(organizationId: number, channelId: number) {
 router.get("/organizations/:orgId/chat/channels", async (req, res) => {
   const userId = signedIn(req, res); if (!userId) return;
   const org = positive.safeParse(req.params.orgId); if (!org.success) { res.sendStatus(400); return; }
-  res.setHeader("Cache-Control", "private, no-store");
   const ctx = await memberContext(org.data, userId);
   if (!ctx.orgRole && !ctx.superadmin) { res.sendStatus(404); return; }
+  if (ctx.superadmin) await auditSuperadmin(userId, "class_chat_channels_read", org.data);
   const leader = !!ctx.superadmin || effectiveRank(ctx) >= leadershipRanks.head_of_department;
   const staffRole = ["owner", "admin", "teacher", "assessor"].includes(ctx.orgRole ?? "");
   const courses = await db.select({ id: academicCoursesTable.id, name: academicCoursesTable.name }).from(academicCoursesTable)
@@ -69,7 +72,7 @@ router.get("/organizations/:orgId/chat/channels", async (req, res) => {
   const enrolledIds = new Set(enrolled.map(e => e.courseId)), assignedIds = new Set(assigned.map(a => a.courseId));
   const byCourse = new Map(channels.map(c => [c.courseId, c]));
   const list = courses.map(c => {
-    const p: ChatParticipant = { isLearner: enrolledIds.has(c.id) && !staffRole, isAssignedStaff: assignedIds.has(c.id) && staffRole, isSchoolLeader: leader };
+    const p: ChatParticipant = { isLearner: enrolledIds.has(c.id) && ctx.orgRole === "learner", isAssignedStaff: assignedIds.has(c.id) && staffRole, isSchoolLeader: leader };
     const channel = byCourse.get(c.id);
     if (!mayRead(p) || (!channel && !mayModerate(p))) return null;
     return { courseId: c.id, course: c.name, channelId: channel?.id ?? null, status: channel?.status ?? "not_started", moderator: mayModerate(p) };
@@ -83,7 +86,7 @@ router.put("/organizations/:orgId/chat/courses/:courseId/channel", async (req, r
   const org = positive.safeParse(req.params.orgId), course = positive.safeParse(req.params.courseId);
   const body = z.object({ status: z.enum(["open", "closed"]) }).safeParse(req.body);
   if (!org.success || !course.success || !body.success) { res.sendStatus(400); return; }
-  const p = await participant(org.data, course.data, userId);
+  const p = await participant(org.data, course.data, userId, "class_chat_channel_update");
   if (!mayModerate(p)) { res.sendStatus(404); return; }
   const [channel] = await db.insert(classChatChannelsTable).values({ organizationId: org.data, courseId: course.data, status: body.data.status, createdBy: userId })
     .onConflictDoUpdate({ target: classChatChannelsTable.courseId, set: { status: body.data.status } }).returning();
@@ -95,10 +98,9 @@ router.get("/organizations/:orgId/chat/channels/:channelId/messages", async (req
   const org = positive.safeParse(req.params.orgId), id = positive.safeParse(req.params.channelId);
   const after = z.coerce.number().int().min(0).safeParse(req.query.after ?? 0);
   if (!org.success || !id.success || !after.success) { res.sendStatus(400); return; }
-  res.setHeader("Cache-Control", "private, no-store");
   const channel = await channelFor(org.data, id.data);
   if (!channel) { res.sendStatus(404); return; }
-  const p = await participant(org.data, channel.courseId, userId);
+  const p = await participant(org.data, channel.courseId, userId, "class_chat_messages_read");
   if (!mayRead(p)) { res.sendStatus(404); return; }
   const moderator = mayModerate(p);
   const rows = after.data > 0
@@ -137,33 +139,44 @@ router.post("/organizations/:orgId/chat/channels/:channelId/messages", async (re
   if (!body) { res.status(400).json({ error: "Messages must be between 1 and 1000 characters." }); return; }
   const channel = await channelFor(org.data, id.data);
   if (!channel) { res.sendStatus(404); return; }
-  const p = await participant(org.data, channel.courseId, userId);
+  const p = await participant(org.data, channel.courseId, userId, "class_chat_message_create");
   if (!mayRead(p)) { res.sendStatus(404); return; }
-  const now = new Date();
-  const [mute] = await db.select({ until: classChatMutesTable.until }).from(classChatMutesTable)
-    .where(and(eq(classChatMutesTable.channelId, channel.id), eq(classChatMutesTable.userId, userId))).limit(1);
-  if (!mayPost(p, channel.status === "open", mute?.until ?? null, now)) {
-    res.status(403).json({ error: channel.status !== "open" ? "This class chat is closed." : "You are paused from posting in this class chat." }); return;
-  }
-  const [recent] = await db.select({ n: sql<number>`count(*)::int` }).from(classChatMessagesTable).where(and(
-    eq(classChatMessagesTable.channelId, channel.id), eq(classChatMessagesTable.authorId, userId),
-    gte(classChatMessagesTable.createdAt, new Date(now.getTime() - RATE_LIMIT.windowSeconds * 1000))));
-  if (!withinRateLimit(Number(recent?.n ?? 0))) { res.setHeader("Retry-After", String(RATE_LIMIT.windowSeconds)); res.status(429).json({ error: "Slow down a little before sending more messages." }); return; }
-  // Staff messages are not screened; learner messages may be held for review.
-  const screen = mayModerate(p) ? { status: "visible" as const } : screenMessage(body);
-  const [message] = await db.insert(classChatMessagesTable).values({
-    channelId: channel.id, organizationId: org.data, authorId: userId, body,
-    status: screen.status, screenReason: screen.status === "held" ? screen.reason : null,
-  }).returning();
-  if (screen.status === "held") {
-    const needsCase = screenNeedsCase(screen.reason);
-    if (needsCase) await openCase({
+  const outcome = await db.transaction(async tx => {
+    // Serialise sends from this author so simultaneous requests share the same limit.
+    await tx.select({ id: usersTable.id }).from(usersTable).where(eq(usersTable.id, userId)).for("no key update");
+    const [currentChannel] = await tx.select({ status: classChatChannelsTable.status }).from(classChatChannelsTable)
+      .where(eq(classChatChannelsTable.id, channel.id)).for("share");
+    if (!currentChannel) return { status: 404 } as const;
+    const now = new Date();
+    const [mute] = await tx.select({ until: classChatMutesTable.until }).from(classChatMutesTable)
+      .where(and(eq(classChatMutesTable.channelId, channel.id), eq(classChatMutesTable.userId, userId))).limit(1);
+    if (!mayPost(p, currentChannel.status === "open", mute?.until ?? null, now)) {
+      const error = currentChannel.status !== "open" ? "This class chat is closed." : "You are paused from posting in this class chat.";
+      return { status: 403, error } as const;
+    }
+    const [recent] = await tx.select({ n: sql<number>`count(*)::int` }).from(classChatMessagesTable).where(and(
+      eq(classChatMessagesTable.channelId, channel.id), eq(classChatMessagesTable.authorId, userId),
+      gte(classChatMessagesTable.createdAt, new Date(now.getTime() - RATE_LIMIT.windowSeconds * 1000))));
+    if (!withinRateLimit(Number(recent?.n ?? 0))) return { status: 429, error: "Slow down a little before sending more messages." } as const;
+
+    const screen = screenMessage(body);
+    const screenReason = screen.status === "held" ? screen.reason : null;
+    const [message] = await tx.insert(classChatMessagesTable).values({
+      channelId: channel.id, organizationId: org.data, authorId: userId, body, status: screen.status, screenReason,
+    }).returning({ id: classChatMessagesTable.id, status: classChatMessagesTable.status });
+    const needsCase = screenNeedsCase(screenReason);
+    if (needsCase && screenReason) await openCase({
       organizationId: org.data, kind: needsCase.kind, severity: needsCase.severity, reporterId: null,
       subjectUserId: userId, sourceMessageId: message.id,
-      summary: `Class chat message held automatically (${screen.reason.replace(/_/g, " ")}). Review the message in the class chat moderation view.`,
-    });
-  }
-  res.status(201).json({ id: message.id, status: message.status, notice: screen.status === "held" ? "Your teacher will check this message before classmates can see it." : null });
+      summary: `Class chat message held automatically (${screenReason.replace(/_/g, " ")}). Review the message in the class chat moderation view.`,
+    }, tx);
+    return { status: 201, message } as const;
+  });
+  if (outcome.status === 404) { res.sendStatus(404); return; }
+  if (outcome.status === 429) res.setHeader("Retry-After", String(RATE_LIMIT.windowSeconds));
+  if (outcome.status !== 201) { res.status(outcome.status).json({ error: outcome.error }); return; }
+  const message = outcome.message;
+  res.status(201).json({ ...message, notice: message.status === "held" ? "A moderator will check this message before classmates can see it." : null });
 });
 
 router.post("/organizations/:orgId/chat/channels/:channelId/messages/:messageId/moderate", async (req, res) => {
@@ -173,16 +186,23 @@ router.post("/organizations/:orgId/chat/channels/:channelId/messages/:messageId/
   if (!org.success || !id.success || !mid.success || !body.success) { res.status(400).json({ error: "Give a short reason for the moderation decision." }); return; }
   const channel = await channelFor(org.data, id.data);
   if (!channel) { res.sendStatus(404); return; }
-  const p = await participant(org.data, channel.courseId, userId);
+  const p = await participant(org.data, channel.courseId, userId, "class_chat_message_moderate");
   if (!mayModerate(p)) { res.sendStatus(404); return; }
-  const updated = await db.update(classChatMessagesTable).set({
-    status: body.data.action === "approve" ? "visible" : "hidden", moderatedBy: userId, moderatedAt: new Date(), moderationReason: body.data.reason,
-  }).where(and(eq(classChatMessagesTable.id, mid.data), eq(classChatMessagesTable.channelId, channel.id))).returning({ id: classChatMessagesTable.id });
-  if (!updated.length) { res.sendStatus(404); return; }
-  // Moderation of a message under an open case is recorded on that case too.
-  const cases = await db.select({ id: accountabilityCasesTable.id }).from(accountabilityCasesTable)
-    .where(and(eq(accountabilityCasesTable.organizationId, org.data), eq(accountabilityCasesTable.sourceMessageId, mid.data))).limit(5);
-  for (const c of cases) await recordEvent(db, { caseId: c.id, organizationId: org.data, actorId: userId, action: "note", note: `Message ${body.data.action === "approve" ? "approved" : "hidden"} in class chat: ${body.data.reason}` });
+  const outcome = await db.transaction(async tx => {
+    const [message] = await tx.select({ authorId: classChatMessagesTable.authorId }).from(classChatMessagesTable)
+      .where(and(eq(classChatMessagesTable.id, mid.data), eq(classChatMessagesTable.channelId, channel.id))).for("update");
+    if (!message) return 404;
+    if (message.authorId === userId) return 403;
+    await tx.update(classChatMessagesTable).set({
+      status: body.data.action === "approve" ? "visible" : "hidden", moderatedBy: userId, moderatedAt: new Date(), moderationReason: body.data.reason,
+    }).where(eq(classChatMessagesTable.id, mid.data));
+    const cases = await tx.select({ id: accountabilityCasesTable.id }).from(accountabilityCasesTable)
+      .where(and(eq(accountabilityCasesTable.organizationId, org.data), eq(accountabilityCasesTable.sourceMessageId, mid.data)));
+    for (const c of cases) await recordEvent(tx, { caseId: c.id, organizationId: org.data, actorId: userId, action: "note", note: `Message ${body.data.action === "approve" ? "approved" : "hidden"} in class chat: ${body.data.reason}` });
+    return 200;
+  });
+  if (outcome === 403) { res.status(403).json({ error: "Another moderator must review your message." }); return; }
+  if (outcome === 404) { res.sendStatus(404); return; }
   res.json({ ok: true });
 });
 
@@ -193,32 +213,35 @@ router.post("/organizations/:orgId/chat/channels/:channelId/messages/:messageId/
   if (!org.success || !id.success || !mid.success || !body.success) { res.sendStatus(400); return; }
   const channel = await channelFor(org.data, id.data);
   if (!channel) { res.sendStatus(404); return; }
-  const p = await participant(org.data, channel.courseId, userId);
+  const p = await participant(org.data, channel.courseId, userId, "class_chat_message_report");
   if (!mayRead(p)) { res.sendStatus(404); return; }
-  const [message] = await db.select().from(classChatMessagesTable)
-    .where(and(eq(classChatMessagesTable.id, mid.data), eq(classChatMessagesTable.channelId, channel.id))).limit(1);
-  if (!message || messageVisibleTo(message, userId, mayModerate(p)) === "hidden") { res.sendStatus(404); return; }
-  const [report] = await db.insert(classChatReportsTable).values({ messageId: message.id, reporterId: userId, reason: body.data.reason })
-    .onConflictDoNothing().returning();
-  // Same answer whether or not this person already reported the message.
-  if (!report) { res.status(202).json({ received: true }); return; }
-  const urgent = body.data.reason === "unsafe_contact" || body.data.reason === "self_harm_concern";
-  if (urgent && message.status === "visible") await db.update(classChatMessagesTable).set({ status: "held", screenReason: "reported_" + body.data.reason })
-    .where(eq(classChatMessagesTable.id, message.id));
-  const [existing] = await db.select({ id: accountabilityCasesTable.id }).from(accountabilityCasesTable)
-    .where(and(eq(accountabilityCasesTable.organizationId, org.data), eq(accountabilityCasesTable.sourceMessageId, message.id))).limit(1);
-  let caseId = existing?.id;
-  if (existing) {
-    await recordEvent(db, { caseId: existing.id, organizationId: org.data, actorId: userId, action: "note", note: `Another report: ${body.data.reason.replace(/_/g, " ")}` });
-  } else {
-    const row = await openCase({
+  const outcome = await db.transaction(async tx => {
+    // One report transaction at a time per message, including its safeguarding case.
+    const [message] = await tx.select().from(classChatMessagesTable)
+      .where(and(eq(classChatMessagesTable.id, mid.data), eq(classChatMessagesTable.channelId, channel.id))).for("update");
+    if (!message) return 404;
+    const [previous] = await tx.select({ caseId: classChatReportsTable.caseId }).from(classChatReportsTable)
+      .where(and(eq(classChatReportsTable.messageId, message.id), eq(classChatReportsTable.reporterId, userId))).limit(1);
+    if (previous?.caseId) return 202;
+    if (!previous && messageVisibleTo(message, userId, mayModerate(p)) === "hidden") return 404;
+    const urgent = body.data.reason === "unsafe_contact" || body.data.reason === "self_harm_concern";
+    if (urgent && message.status === "visible") await tx.update(classChatMessagesTable).set({ status: "held", screenReason: "reported_" + body.data.reason })
+      .where(eq(classChatMessagesTable.id, message.id));
+    const [existing] = await tx.select({ id: accountabilityCasesTable.id }).from(accountabilityCasesTable)
+      .where(and(eq(accountabilityCasesTable.organizationId, org.data), eq(accountabilityCasesTable.sourceMessageId, message.id)))
+      .orderBy(asc(accountabilityCasesTable.id)).limit(1);
+    const reasonLabel = body.data.reason.replace(/_/g, " ");
+    const linked = existing ?? await openCase({
       organizationId: org.data, kind: "chat_report", severity: urgent ? "high" : "medium", reporterId: userId,
       subjectUserId: message.authorId, sourceMessageId: message.id,
-      summary: `Class chat message reported for ${body.data.reason.replace(/_/g, " ")}. Review it in the class chat moderation view.`,
-    });
-    caseId = row.id;
-  }
-  await db.update(classChatReportsTable).set({ caseId }).where(eq(classChatReportsTable.id, report.id));
+      summary: `Class chat message reported for ${reasonLabel}. Review it in the class chat moderation view.`,
+    }, tx);
+    if (existing) await recordEvent(tx, { caseId: existing.id, organizationId: org.data, actorId: userId, action: "note", note: `Another report: ${reasonLabel}` });
+    await tx.insert(classChatReportsTable).values({ messageId: message.id, reporterId: userId, reason: body.data.reason, caseId: linked.id })
+      .onConflictDoUpdate({ target: [classChatReportsTable.messageId, classChatReportsTable.reporterId], set: { caseId: linked.id } });
+    return 202;
+  });
+  if (outcome === 404) { res.sendStatus(404); return; }
   res.status(202).json({ received: true });
 });
 
@@ -230,7 +253,7 @@ router.put("/organizations/:orgId/chat/channels/:channelId/mutes/:userId", async
   if (!org.success || !id.success || !body.success || !target.success) { res.status(400).json({ error: "Choose a pause length and give a reason." }); return; }
   const channel = await channelFor(org.data, id.data);
   if (!channel) { res.sendStatus(404); return; }
-  const p = await participant(org.data, channel.courseId, actor);
+  const p = await participant(org.data, channel.courseId, actor, "class_chat_mute_create");
   if (!mayModerate(p)) { res.sendStatus(404); return; }
   const t = await participant(org.data, channel.courseId, target.data);
   if (!t.isLearner) { res.status(400).json({ error: "Only learners in this class can be paused." }); return; }
@@ -246,7 +269,7 @@ router.delete("/organizations/:orgId/chat/channels/:channelId/mutes/:userId", as
   if (!org.success || !id.success) { res.sendStatus(400); return; }
   const channel = await channelFor(org.data, id.data);
   if (!channel) { res.sendStatus(404); return; }
-  const p = await participant(org.data, channel.courseId, actor);
+  const p = await participant(org.data, channel.courseId, actor, "class_chat_mute_remove");
   if (!mayModerate(p)) { res.sendStatus(404); return; }
   await db.delete(classChatMutesTable).where(and(eq(classChatMutesTable.channelId, channel.id), eq(classChatMutesTable.userId, String(req.params.userId))));
   res.json({ ok: true });

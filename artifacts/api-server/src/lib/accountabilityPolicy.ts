@@ -62,6 +62,7 @@ export function effectiveRank(m: MemberContext): number {
   let rank = 0;
   if (m.orgRole === "owner" || m.orgRole === "admin") rank = leadershipRanks.headmaster;
   else if (m.orgRole === "teacher" || m.orgRole === "assessor") rank = leadershipRanks.teacher;
+  else return rank;
   for (const g of m.grants) {
     const r = (leadershipRanks as Record<string, number>)[g as HierarchyRole];
     if (typeof r === "number" && r > rank) rank = r;
@@ -91,12 +92,10 @@ export type CaseFacts = {
  * the current owner. The reporter sees only status and deadlines. The person
  * the case is about sees nothing through this path.
  */
-export function caseView(viewer: MemberContext, c: CaseFacts): CaseView {
+export function caseView(viewer: MemberContext & { verifiedGuardian?: boolean }, c: CaseFacts): CaseView {
   if (viewer.superadmin) return "full";
-  const level = LEVELS[Math.min(Math.max(c.escalationLevel, 0), MAX_LEVEL)];
-  if (c.assignedTo === viewer.userId) return "full";
-  if (effectiveRank(viewer) >= level.minRank && viewer.userId !== c.subjectUserId) return "full";
-  if (c.reporterId === viewer.userId) return "reporter";
+  if (mayHandle(viewer, c)) return "full";
+  if (c.reporterId === viewer.userId && (viewer.orgRole || viewer.verifiedGuardian)) return "reporter";
   return "none";
 }
 
@@ -104,9 +103,10 @@ export function caseView(viewer: MemberContext, c: CaseFacts): CaseView {
 export function mayHandle(viewer: MemberContext, c: CaseFacts): boolean {
   if (viewer.userId === c.subjectUserId && !viewer.superadmin) return false;
   if (viewer.superadmin) return true;
-  if (c.assignedTo === viewer.userId) return true;
+  const rank = effectiveRank(viewer);
+  if (c.assignedTo === viewer.userId && rank >= leadershipRanks.teacher) return true;
   const level = LEVELS[Math.min(Math.max(c.escalationLevel, 0), MAX_LEVEL)];
-  return effectiveRank(viewer) >= level.minRank;
+  return rank >= level.minRank;
 }
 
 export function deadlines(severity: Severity, from: Date) {

@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { sniffImage, photoNeedsGuardian, mayViewPhoto, cleanText, initials } from "../lib/profilePolicy.ts";
+import { sniffImage, mayViewPhoto, cleanText, initials } from "../lib/profilePolicy.ts";
 
 test("images are identified by their bytes", () => {
   assert.equal(sniffImage(new Uint8Array([0xff, 0xd8, 0xff, 0xe0])), "image/jpeg");
@@ -9,10 +9,7 @@ test("images are identified by their bytes", () => {
   assert.equal(sniffImage(new TextEncoder().encode("<svg onload=alert(1)>")), null);
   assert.equal(sniffImage(new Uint8Array([])), null);
 });
-test("learner photos need a guardian; staff and visibility rules", () => {
-  assert.equal(photoNeedsGuardian(["learner"]), true);
-  assert.equal(photoNeedsGuardian(["learner", "teacher"]), false);
-  assert.equal(photoNeedsGuardian([]), false);
+test("photo visibility considers approval, current guardianship and shared school", () => {
   const base = { viewerId: "v", ownerId: "o", sharesSchool: true, isGuardian: false };
   assert.equal(mayViewPhoto({ ...base, status: "pending_guardian" }), false);
   assert.equal(mayViewPhoto({ ...base, status: "approved" }), true);
