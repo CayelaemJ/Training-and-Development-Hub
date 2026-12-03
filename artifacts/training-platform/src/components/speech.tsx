@@ -1,19 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import { Mic, Square, Volume2 } from "lucide-react";
 
-// Built-in browser speech: read text aloud (blind, low-vision and dyslexic
-// users) and speak instead of typing (motor and literacy needs). Browsers may
-// supply remote speech services. Use localOnly for passages that must stay on
-// the device. Buttons hide themselves where the required capability is absent.
+// Sensitive text and speech stay on the device. Hide these controls when a
+// compatible local voice or on-device dictation is unavailable.
 
-function voiceFor(voices: SpeechSynthesisVoice[], lang: string, localOnly: boolean) {
-  const available = localOnly ? voices.filter((voice) => voice.localService) : voices;
-  return available.find((voice) => voice.lang === lang) ?? available.find((voice) => voice.lang.startsWith("en"));
-}
-
-export function ReadAloud({ text, label = "Listen", localOnly = false }: { text: string; label?: string; localOnly?: boolean }) {
+export function ReadAloud({ text, label = "Listen" }: { text: string; label?: string }) {
   const [speaking, setSpeaking] = useState(false);
-  const [localVoiceAvailable, setLocalVoiceAvailable] = useState(false);
   const [voice, setVoice] = useState<SpeechSynthesisVoice>();
   useEffect(() => {
     if (!("speechSynthesis" in window)) return;
