@@ -1,12 +1,11 @@
 import {Router,type IRouter} from "express";
-import OpenAI from "openai";
 import {and,desc,eq,gte} from "drizzle-orm";
 import {z} from "zod/v4";
 import {db,pool,aiInferenceMetricsTable,clientPlatformHeartbeatsTable,organizationMembersTable,mlModelVersionsTable,mlEvaluationRunsTable,mlOperationalEventsTable} from "@workspace/db";
 import {isPlatformSuperadmin} from "../lib/portalAccess";
-import {aiConfiguration,recordAiMetric} from "../lib/aiObservability";
+import {aiConfiguration} from "../lib/aiObservability";
 import {aiCostPricingConfigured} from "../lib/aiObservability";
-import {groqApiKey} from "../lib/aiProviderPolicy";
+import {checkAi} from "./health";
 import {checkRedisReadiness} from "../lib/redisReadiness";
 import {redisConfigStatus} from "../lib/redisRateLimit";
 import {evaluateAiMarking} from "../lib/mlopsEvaluation";
@@ -185,21 +184,18 @@ router.get("/platform/health",async(req,res)=>{
 router.post("/platform/mlops/smoke-test",async(req,res)=>{
  if(!req.isAuthenticated()){res.sendStatus(401);return}
  if(!isPlatformSuperadmin(req.user.id)){res.sendStatus(403);return}
- const configuration=aiConfiguration();
- if(!configuration.configured){res.status(503).json({error:"No model credentials configured"});return}
- const start=Date.now();
- try {
-  const client=new OpenAI({apiKey:groqApiKey()!,baseURL:"https://api.groq.com/openai/v1",timeout:12000,maxRetries:0});
-  const answer=await client.chat.completions.create({model:configuration.developmentModel,max_completion_tokens:512,...(configuration.developmentModel.startsWith("openai/gpt-oss-") ? {reasoning_effort:"low" as const} : {}),messages:[{role:"system",content:"Return the exact word READY, and no other text."},{role:"user",content:"Synthetic CABO infrastructure availability test. Respond READY."}]});
-  if(!answer.choices[0]?.message?.content?.includes("READY"))throw Error("Unexpected output");
-  await recordAiMetric("provider_smoke_test",configuration.preferredProvider,configuration.developmentModel,"success",start,{inputTokens:answer.usage?.prompt_tokens,outputTokens:answer.usage?.completion_tokens});
-  res.json({ok:true,provider:configuration.preferredProvider,model:configuration.developmentModel,latencyMs:Date.now()-start});
- }catch(e){
-  await recordAiMetric("provider_smoke_test",configuration.preferredProvider,configuration.developmentModel,"failure",start);
-  const status = typeof (e as {status?:unknown})?.status === "number" ? (e as {status:number}).status : null;
-  console.warn("AI connection check failed", {provider: configuration.preferredProvider, status});
-  const error = status === 401 ? "The AI provider rejected this API key. Check the key in Render settings." : status === 403 ? "The AI provider refused access. Check this project's permissions and provider restrictions." : status === 429 ? "The AI provider has reached its usage limit. Check the account quota and try again later." : status === 404 ? "This AI model is unavailable. Choose an available model in Render settings." : "The AI service could not complete the connection check. Please try again shortly.";
-  res.status(502).json({ok:false,error,providerStatus:status});
+ res.setHeader("Cache-Control","private, no-store");
+ const result=await checkAi();
+ if(result.status==="healthy"){
+  res.json({ok:true,provider:"groq",model:result.model,latencyMs:result.latencyMs,cached:result.cached});
+  return;
  }
+ const unavailable=result.status==="not_configured";
+ res.status(unavailable?503:502).json({
+  ok:false,
+  error:unavailable
+   ?"AI health checks require provider credentials and a current privacy approval."
+   :"The AI service could not complete the synthetic connection check.",
+ });
 });
 export default router;

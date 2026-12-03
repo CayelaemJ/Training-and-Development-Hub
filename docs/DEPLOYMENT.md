@@ -5,7 +5,7 @@
 
 ## Prerequisites
 
-Node 24, pnpm, PostgreSQL, working session authentication and normal application deployment environment. `GROQ_API_KEY` is used for AI generation, written-exam marking and development-plan drafts; the application does not fall back to OpenAI.
+Node 24, pnpm, PostgreSQL, working session authentication and normal application deployment environment. The Groq gateway permits a fixed synthetic connection check only after the deployment records a current, independently verified privacy approval. [AI and retrieval release gates](production/RAG_EVALUATION.md)
 
 ## Development
 
@@ -19,7 +19,7 @@ Node 24, pnpm, PostgreSQL, working session authentication and normal application
 
 ## Configuration
 
-`DATABASE_URL`: PostgreSQL connection; `GROQ_API_KEY`: Groq AI features; optional `GROQ_EXAM_MODEL`: preferred active Groq chat model; `PORT` and `BASE_PATH`: build and preview tools. `ENABLE_EMPLOYER_ACCESS_PILOT` defaults to off. **Do not enable for public production** until all safeguards in PRIVACY_AND_CONSENT.md pass.
+`DATABASE_URL`: PostgreSQL connection; `GROQ_API_KEY` and `CABO_GROQ_PRIVACY_APPROVAL`: optional credentials and evidence for the synthetic check; optional `GROQ_EXAM_MODEL`: preferred active Groq chat model; `PORT` and `BASE_PATH`: build and preview tools. `ENABLE_EMPLOYER_ACCESS_PILOT` defaults to off. **Do not enable for public production** until all safeguards in PRIVACY_AND_CONSENT.md pass.
 
 ## Required tests
 

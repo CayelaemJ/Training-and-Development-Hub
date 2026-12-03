@@ -167,8 +167,10 @@ try {
     ["notes.jpg", "image/jpeg"],
     ["notes.webp", "image/webp"],
   ] as const) {
-    const bytes = mime === "image/png" ? image.toBuffer(mime) : image.toBuffer(mime);
-    await assert.rejects(extractMaterialText(name, bytes), /Tick/);
+    const bytes = image.toBuffer(mime);
+    for (const allowAiReading of [false, true]) {
+      await assert.rejects(extractMaterialText(name, bytes, { allowAiReading }), /needs text recognition/);
+    }
   }
   const oversized = Buffer.from(image.toBuffer("image/png"));
   oversized.writeUInt32BE(50000, 16);
@@ -189,7 +191,7 @@ try {
   );
   await assert.rejects(
     extractMaterialText("scan.pdf", pdfFixture(true)),
-    /scanned/,
+    /needs text recognition/,
   );
   await assert.rejects(
     extractMaterialText("empty.txt", Buffer.from("short")),

@@ -14,11 +14,24 @@ router.get("/healthz", (_req, res) => {
 
 // One real, synthetic AI call, cached for 10 minutes and shared by concurrent
 // callers, so this public endpoint cannot be used to run up AI usage.
-const checkAi = createAiHealthCheck({ complete: completeAIJson, configured: hasAiProvider });
+export const checkAi = createAiHealthCheck({ complete: completeAIJson, configured: hasAiProvider });
 router.get("/healthz/ai", async (_req, res) => {
   const result = await checkAi();
   res.setHeader("Cache-Control", "no-store");
   res.status(result.status === "healthy" ? 200 : 503).json(result);
+});
+
+router.get("/learning-tools/capabilities", (req, res) => {
+  res.setHeader("Cache-Control", "private, no-store");
+  if (!req.isAuthenticated()) {
+    res.sendStatus(401);
+    return;
+  }
+  res.json({
+    quizGeneration: hasAiProvider("quiz"),
+    writtenExamGeneration: hasAiProvider("written_exam"),
+    writtenMarking: hasAiProvider("grading"),
+  });
 });
 
 router.get("/readyz", async (_req, res) => {
