@@ -67,3 +67,4 @@ export * from "./classChat";
 export * from "./profiles";
 export * from "./aiCredits";
 export * from "./passportShares";
+export * from "./privacyRequests";
