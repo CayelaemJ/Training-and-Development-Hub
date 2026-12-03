@@ -87,3 +87,67 @@ export const learnerSupportEventsTable = pgTable(
   },
   (t) => [index("support_event_timeline").on(t.ticketId, t.id)],
 );
+
+export type SupportEvidence = {
+  reasons: ("repeated_low_results" | "declining_results")[];
+  certainty: "limited" | "moderate";
+  declinePoints: number | null;
+  rules: { lowMarkPercent: number; declinePoints: number };
+  results: {
+    gradeId: number;
+    title: string;
+    assessedAt: string;
+    percentage: number;
+  }[];
+};
+
+export const supportRecommendationsTable = pgTable(
+  "support_recommendations",
+  {
+    id: serial("id").primaryKey(),
+    organizationId: integer("organization_id")
+      .notNull()
+      .references(() => organizationsTable.id),
+    courseId: integer("course_id")
+      .notNull()
+      .references(() => academicCoursesTable.id),
+    learnerId: varchar("learner_id")
+      .notNull()
+      .references(() => usersTable.id),
+    academicYear: integer("academic_year").notNull(),
+    frameworkVersionId: integer("framework_version_id").references(
+      () => educationFrameworkVersionsTable.id,
+    ),
+    category: varchar("category", { length: 32 }).notNull(),
+    fingerprint: varchar("fingerprint", { length: 64 }).notNull(),
+    evidence: jsonb("evidence").$type<SupportEvidence>().notNull(),
+    ticketId: integer("ticket_id").references(
+      () => learnerSupportTicketsTable.id,
+    ),
+    reviewerId: varchar("reviewer_id").references(() => usersTable.id),
+    reviewReason: text("review_reason"),
+    status: varchar("status", { length: 16 }).notNull().default("pending"),
+    reviewedAt: timestamp("reviewed_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("support_recommendation_evidence_unique").on(
+      t.organizationId,
+      t.courseId,
+      t.learnerId,
+      t.academicYear,
+      t.category,
+      t.fingerprint,
+    ),
+    uniqueIndex("support_recommendation_ticket_unique").on(t.ticketId),
+    index("support_recommendation_queue").on(
+      t.organizationId,
+      t.courseId,
+      t.academicYear,
+      t.status,
+      t.id,
+    ),
+  ],
+);

@@ -5,6 +5,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { EarlySupportPanel } from "@/components/early-support-panel";
 // member:false = listed only through a platform administrator's audited view.
 type Org = { id: number; name: string; role: string; member?: boolean };
 type Outcome = { baseline: number; followup: number; improvementPp: number };
@@ -25,6 +26,7 @@ type Ticket = {
   updatedAt: string;
 };
 type Detail = {
+  origin?: "educator_plan" | "learner_request";
   publishedResults: {
     id: number;
     title: string;
@@ -105,6 +107,15 @@ export default function LearnerSuccessPage() {
     [baseline, setBaseline] = useState(""),
     [followup, setFollowup] = useState(""),
     [dnaState, setDnaState] = useState("needs_practice");
+  function openTicket(id: number | null) {
+    setSelected(id);
+    setText("");
+    setReview("");
+    setAssignee("");
+    setBaseline("");
+    setFollowup("");
+    setDnaState("needs_practice");
+  }
   const orgs = useQuery({
     queryKey: ["support-orgs"],
     queryFn: () => api<Org[]>("/organizations"),
@@ -126,6 +137,7 @@ export default function LearnerSuccessPage() {
       }>(prefix + "/options"),
     enabled: !!org,
   });
+  const canReviewSupport = ["owner", "admin", "teacher", "assessor"].includes(options.data?.role ?? "");
   const queue = useQuery({
     queryKey: ["support-queue", org, after],
     queryFn: () =>
@@ -179,7 +191,7 @@ export default function LearnerSuccessPage() {
         requestKey,
       }),
     onSuccess: async (t) => {
-      setSelected(t.id);
+      openTicket(t.id);
       setQuestion("");
       setAttempted("");
       setConcept("");
@@ -286,6 +298,7 @@ export default function LearnerSuccessPage() {
       >
         {[
           ["support", "Success Loop"],
+          ...(canReviewSupport ? [["early-support", "Early support review"]] : []),
           ["dna", "Learning DNA"],
           ["accountability", "Intervention Accountability"],
           ["passport", "Learner Passport"],
@@ -325,7 +338,7 @@ export default function LearnerSuccessPage() {
           accountability. Learning DNA and the passport tabs show your own records.
         </p>
       )}
-      {!noSchool && ["support", "accountability", "framework"].includes(tab) && (
+      {!noSchool && ["support", "early-support", "accountability", "framework"].includes(tab) && (
         <label className="block text-sm">
           School
           <select
@@ -333,9 +346,14 @@ export default function LearnerSuccessPage() {
             value={org}
             onChange={(e) => {
               setOrg(e.target.value);
-              setSelected(null);
+              openTicket(null);
               setAfter(0);
               setCourse("");
+              setConcept("");
+              setQuestion("");
+              setAttempted("");
+              setRequestKey(crypto.randomUUID());
+              if (tab === "early-support") setTab("support");
             }}
           >
             <option value="">Choose school</option>
@@ -346,6 +364,13 @@ export default function LearnerSuccessPage() {
             ))}
           </select>
         </label>
+      )}
+      {tab === "early-support" && canReviewSupport && options.data && (
+        <EarlySupportPanel key={org} org={org} courses={options.data.courses} onTicket={(ticketId) => {
+          openTicket(ticketId);
+          setAfter(0);
+          setTab("support");
+        }} />
       )}
       {tab === "support" && (
         <>
@@ -437,7 +462,7 @@ export default function LearnerSuccessPage() {
                       (selected === x.id ? "border-primary bg-primary/5" : "")
                     }
                     key={x.id}
-                    onClick={() => setSelected(x.id)}
+                    onClick={() => openTicket(x.id)}
                   >
                     <strong>{x.concept}</strong>
                     <span className="mt-1 block text-xs uppercase text-muted-foreground">
@@ -482,9 +507,11 @@ export default function LearnerSuccessPage() {
                     <span>{label(t.status)}</span>
                   </div>
                   <p className="whitespace-pre-wrap">{t.question}</p>
-                  <p className="text-sm text-muted-foreground">
-                    Already attempted: {t.attempted}
-                  </p>
+                  {detail.data?.origin !== "educator_plan" && (
+                    <p className="text-sm text-muted-foreground">
+                      Already attempted: {t.attempted}
+                    </p>
+                  )}
                   <div className="grid grid-cols-3 gap-3 rounded-xl bg-primary/5 p-4">
                     {[
                       ["Initial", t.outcome?.baseline],
@@ -922,6 +949,7 @@ type FrameworkConfig = {
     curriculumVersion: string;
     notes: string;
     gradingScale: { label: string; minimumPercent: number }[];
+    earlySupport?: { lowMarkPercent: number; declinePoints: number };
   };
 };
 function FrameworkEditor({ org }: { org: string }) {
@@ -936,6 +964,8 @@ function FrameworkEditor({ org }: { org: string }) {
     ),
     [version, setVersion] = useState(""),
     [notes, setNotes] = useState(""),
+    [lowMark, setLowMark] = useState("50"),
+    [decline, setDecline] = useState("15"),
     [scale, setScale] = useState(
       '[{"label":"Pass","minimumPercent":50},{"label":"Needs support","minimumPercent":0}]',
     );
@@ -959,6 +989,8 @@ function FrameworkEditor({ org }: { org: string }) {
     setLevels(value.settings.levels.join(", "));
     setVersion(value.settings.curriculumVersion);
     setNotes(value.settings.notes);
+    setLowMark(String(value.settings.earlySupport?.lowMarkPercent ?? 50));
+    setDecline(String(value.settings.earlySupport?.declinePoints ?? 15));
     setScale(JSON.stringify(value.settings.gradingScale, null, 2));
   }, [current.data?.current?.id]);
   const save = useMutation({
@@ -986,6 +1018,7 @@ function FrameworkEditor({ org }: { org: string }) {
           curriculumVersion: version,
           notes,
           gradingScale: parsed,
+          earlySupport: { lowMarkPercent: Number(lowMark), declinePoints: Number(decline) },
         },
       });
     },
@@ -1060,6 +1093,16 @@ function FrameworkEditor({ org }: { org: string }) {
               value={scale}
               onChange={(e) => setScale(e.target.value)}
             />
+          </label>
+          <label className="text-sm">
+            Early support threshold (%)
+            <input required className={field} type="number" min={1} max={100} value={lowMark}
+              onChange={(event) => setLowMark(event.target.value)} />
+          </label>
+          <label className="text-sm">
+            Early support decline (percentage points)
+            <input required className={field} type="number" min={1} max={100} value={decline}
+              onChange={(event) => setDecline(event.target.value)} />
           </label>
           <button disabled={save.isPending} className={button}>
             Save new framework version

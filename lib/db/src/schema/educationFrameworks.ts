@@ -27,6 +27,7 @@ export const educationFrameworkVersionsTable = pgTable(
         gradingScale: { label: string; minimumPercent: number }[];
         curriculumVersion: string;
         notes: string;
+        earlySupport?: { lowMarkPercent: number; declinePoints: number };
       }>()
       .notNull(),
     createdBy: varchar("created_by")
