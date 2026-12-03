@@ -50,6 +50,8 @@ export function learningHubContainerEnv(bindings) {
     REPL_ID: bindings.CABO_LEARNING_OIDC_CLIENT_ID,
     CABO_ALLOWED_ORIGINS: browserOrigins,
     CABO_NATIVE_AUTH_ENABLED: bindings.CABO_OIDC_ORIGIN_VERIFIED === "true" ? "true" : "false",
+    CABO_PRIVILEGED_MFA_ENFORCEMENT: "true",
+    CABO_COUNTRY_PILOT_ENFORCEMENT: "true",
     CABO_ENVIRONMENT: "cloudflare",
     ENABLE_CABO_DEMO_SEED: "false",
     CABO_GROQ_SMOKE_TEST: "false",

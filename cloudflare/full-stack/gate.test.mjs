@@ -45,6 +45,8 @@ test("passes identity configuration and the canonical browser origin to Express"
   assert.equal(runtime.DATABASE_URL, configured.CABO_LEARNING_DATABASE_URL);
   assert.equal(runtime.CABO_ALLOWED_ORIGINS, `https://${host}`);
   assert.equal(runtime.CABO_NATIVE_AUTH_ENABLED, "true");
+  assert.equal(runtime.CABO_PRIVILEGED_MFA_ENFORCEMENT, "true");
+  assert.equal(runtime.CABO_COUNTRY_PILOT_ENFORCEMENT, "true");
   assert.equal(runtime.ENABLE_CABO_DEMO_SEED, "false");
 
   const unverified = learningHubContainerEnv({
