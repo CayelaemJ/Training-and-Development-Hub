@@ -1,5 +1,6 @@
 import mammoth from "mammoth";
 import { PDFParse } from "pdf-parse";
+import { imageSize } from "image-size";
 import { unzipSync, strFromU8 } from "fflate";
 import {
   MAX_FILE_BYTES,
@@ -138,6 +139,13 @@ export async function extractMaterialText(
           .join("\n\n");
       }
     } else if (["png", "jpg", "jpeg", "webp"].includes(ext)) {
+      const {width, height, type} = imageSize(buffer);
+      if (type !== (ext === "jpeg" ? "jpg" : ext)) {
+        throw new MaterialReadError("The image does not match its filename. Save it in the intended format and try again.");
+      }
+      if (!width || !height || width * height > 40_000_000) {
+        throw new MaterialReadError("This image is too large to process safely. Resize it and try again.");
+      }
       textRecognitionUnavailable();
     } else {
       if (buffer.includes(0) && !(buffer[0] === 0xff && buffer[1] === 0xfe))

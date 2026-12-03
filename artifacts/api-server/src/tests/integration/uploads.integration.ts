@@ -167,7 +167,7 @@ try {
     ["notes.jpg", "image/jpeg"],
     ["notes.webp", "image/webp"],
   ] as const) {
-    const bytes = image.toBuffer(mime);
+    const bytes = mime === "image/png" ? image.toBuffer("image/png") : image.toBuffer(mime);
     for (const allowAiReading of [false, true]) {
       await assert.rejects(extractMaterialText(name, bytes, { allowAiReading }), /needs text recognition/);
     }
