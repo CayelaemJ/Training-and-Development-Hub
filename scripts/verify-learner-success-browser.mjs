@@ -19,6 +19,7 @@ let testDeleted = false;
 let teacher = false;
 let savedFramework;
 let uploadConsent;
+let readingQuery;
 const ticket = {
   id: 1,
   organizationId: 1,
@@ -99,6 +100,19 @@ await page.route("**/api/**", async (route) => {
       },
       { id: 2, name: "Second school", role: "admin" },
     ];
+  else if (path === "/api/organizations/1/curriculum-knowledge")
+    data = { options: [{ level: "Form 1", subject: "Mathematics", language: "en" }] };
+  else if (path === "/api/organizations/2/curriculum-knowledge")
+    data = { options: [] };
+  else if (path === "/api/organizations/1/curriculum-knowledge/search") {
+    readingQuery = route.request().postDataJSON();
+    data = { message: "Matching passages", passages: [{
+      documentId: "fixture-reading", topic: "Equivalent fractions", title: "Synthetic teaching note",
+      excerpt: "Multiplying the numerator and denominator by the same number gives an equivalent fraction.",
+      issuingAuthority: "Synthetic test authority", documentVersion: "2026-fixture",
+      sourceUrl: "https://example.invalid/synthetic-reading",
+    }] };
+  }
   else if (path.endsWith("/support/options"))
     data = {
       role: teacher ? "admin" : "learner",
@@ -266,6 +280,16 @@ try {
       path: process.env.CABO_UI_SCREENSHOT,
       fullPage: true,
     });
+  await page.getByRole("button", { name: "Curriculum reading" }).click();
+  await page.getByLabel("Topic or question").fill("Equivalent fractions");
+  await page.getByRole("button", { name: "Find readings" }).click();
+  const citation = page.getByRole("link", { name: /Synthetic teaching note/ });
+  assert.equal(await citation.getAttribute("href"), "https://example.invalid/synthetic-reading");
+  assert.deepEqual(readingQuery, { level: "Form 1", subject: "Mathematics", language: "en", question: "Equivalent fractions" });
+  await page.getByRole("combobox", { name: "School", exact: true }).selectOption("2");
+  await page.getByText("There are no approved readings for this school’s curriculum yet.").waitFor();
+  assert.equal(await citation.count(), 0);
+
   // Manager views use the school selector without leaving the active tab.
   teacher = true;
   await page.setViewportSize({ width: 1280, height: 900 });
@@ -329,7 +353,7 @@ try {
   assert.equal(testDeleted, true);
   assert.deepEqual(errors, []);
   console.log(
-    "PASS: learner help form, queue/detail, guidance fallback, Learning DNA, passport download, 390px mobile layout, paginated passport history, school-scoped accountability, preserved framework revisions, six axe accessibility rules, upload consent and friendly errors with retained input, test deletion cancellation and confirmation, no browser runtime errors. API fixtures are synthetic.",
+    "PASS: learner help form, queue/detail, guidance fallback, Learning DNA, passport download, 390px mobile layout, paginated passport history, school-scoped accountability, preserved framework revisions, school-scoped curriculum reading and source links, six axe accessibility rules, upload consent and friendly errors with retained input, test deletion cancellation and confirmation, no browser runtime errors. API fixtures are synthetic.",
   );
 } catch (error) {
   console.error((await page.locator("body").innerText()).slice(-6000));

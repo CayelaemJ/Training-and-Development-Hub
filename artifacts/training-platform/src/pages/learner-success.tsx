@@ -5,6 +5,7 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { CurriculumReadingPanel } from "@/components/curriculum-reading-panel";
 import { EarlySupportPanel } from "@/components/early-support-panel";
 // member:false = listed only through a platform administrator's audited view.
 type Org = { id: number; name: string; role: string; member?: boolean };
@@ -298,6 +299,7 @@ export default function LearnerSuccessPage() {
       >
         {[
           ["support", "Success Loop"],
+          ...(!noSchool ? [["reading", "Curriculum reading"]] : []),
           ...(canReviewSupport ? [["early-support", "Early support review"]] : []),
           ["dna", "Learning DNA"],
           ["accountability", "Intervention Accountability"],
@@ -338,7 +340,7 @@ export default function LearnerSuccessPage() {
           accountability. Learning DNA and the passport tabs show your own records.
         </p>
       )}
-      {!noSchool && ["support", "early-support", "accountability", "framework"].includes(tab) && (
+      {!noSchool && ["support", "reading", "early-support", "accountability", "framework"].includes(tab) && (
         <label className="block text-sm">
           School
           <select
@@ -365,6 +367,7 @@ export default function LearnerSuccessPage() {
           </select>
         </label>
       )}
+      {tab === "reading" && org && <CurriculumReadingPanel key={org} schoolId={org} />}
       {tab === "early-support" && canReviewSupport && options.data && (
         <EarlySupportPanel key={org} org={org} courses={options.data.courses} onTicket={(ticketId) => {
           openTicket(ticketId);
