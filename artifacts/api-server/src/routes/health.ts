@@ -35,22 +35,27 @@ router.get("/learning-tools/capabilities", (req, res) => {
 });
 
 router.get("/readyz", async (_req, res) => {
+  res.setHeader("Cache-Control", "no-store");
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const text =
-      process.env.ENABLE_LEARNER_SUCCESS_LOOP === "true"
-        ? "SELECT to_regclass('learner_support_tickets') AS tickets, to_regclass('education_framework_versions') AS frameworks"
-        : "SELECT 1";
+    const tables = ["educator_written_submissions"];
+    if (process.env.ENABLE_LEARNER_SUCCESS_LOOP === "true") {
+      tables.push("learner_support_tickets", "education_framework_versions", "support_recommendations");
+    }
+    if (process.env.CABO_PRIVACY_REQUESTS_ENABLED === "true") tables.push("privacy_requests");
+    if (process.env.CABO_CURRICULUM_KNOWLEDGE_ENABLED === "true") {
+      tables.push("curriculum_knowledge_documents", "curriculum_knowledge_chunks");
+    }
     const result = await Promise.race([
-      pool.query(text),
+      pool.query<{ migrated: boolean }>(
+        "SELECT bool_and(to_regclass(table_name) IS NOT NULL) AS migrated FROM unnest($1::text[]) AS table_name",
+        [tables],
+      ),
       new Promise<never>((_, reject) => {
         timer = setTimeout(() => reject(Error("Readiness timeout")), 1500);
       }),
     ]);
-    if (
-      process.env.ENABLE_LEARNER_SUCCESS_LOOP === "true" &&
-      (!result.rows[0]?.tickets || !result.rows[0]?.frameworks)
-    ) {
+    if (result.rows[0]?.migrated !== true) {
       res.status(503).json({ status: "migration_required" });
       return;
     }
