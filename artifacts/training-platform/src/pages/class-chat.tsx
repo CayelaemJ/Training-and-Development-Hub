@@ -33,7 +33,10 @@ export default function ClassChatPage() {
 
   const schools = useQuery({
     queryKey: ["chat-schools"],
-    queryFn: ({ signal }) => api<SchoolOption[]>("/organizations", { signal }),
+    queryFn: async ({ signal }) => {
+      const options = await api<(SchoolOption & { member?: boolean })[]>("/organizations", { signal });
+      return options.filter(option => option.member !== false);
+    },
     retry: false,
   });
   const org = schoolId ?? schools.data?.[0]?.id ?? null;
@@ -80,7 +83,7 @@ export default function ClassChatPage() {
         method: "POST",
         body: { body: text },
       });
-      setDraft(current => current.channel === channelKey ? { channel: "", text: "" } : current);
+      setDraft(current => current.channel === channelKey && current.text === text ? { channel: "", text: "" } : current);
       if (response.notice) setInfo(response.notice);
       await refreshThread();
     } catch (err) {

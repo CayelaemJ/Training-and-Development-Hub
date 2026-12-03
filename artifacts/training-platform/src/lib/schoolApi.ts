@@ -8,11 +8,12 @@ export class AiCreditsExhaustedError extends ApiError {
   constructor(message: string) { super(402, message, "ai_credits_exhausted"); }
 }
 
-export async function api<T>(path: string, init?: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown }): Promise<T> {
+export async function api<T>(path: string, init?: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal }): Promise<T> {
   const r = await fetch("/api" + path, {
     credentials: "include",
     cache: "no-store",
     method: init?.method ?? "GET",
+    signal: init?.signal,
     headers: {
       Accept: "application/json",
       ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),

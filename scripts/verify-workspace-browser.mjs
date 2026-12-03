@@ -1,0 +1,191 @@
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import AxeBuilder from "@axe-core/playwright";
+
+const base = process.env.CABO_UI_TEST_URL ?? "http://127.0.0.1:5180";
+const browser = await chromium.launch({
+  headless: true,
+  ...(process.env.CABO_CHROMIUM_PATH ? {
+    executablePath: process.env.CABO_CHROMIUM_PATH,
+    args: ["--no-sandbox", "--disable-dev-shm-usage"],
+  } : {}),
+});
+const actions = [
+  ["Continue learning", "/materials"],
+  ["Ask for help", "/learner-success"],
+  ["Practise a topic", "/quizzes"],
+  ["View my homework", "/homework"],
+  ["See my progress", "/education-reports"],
+  ["Contact my teacher", "/class-chat"],
+];
+const assignment = {
+  id: 30,
+  title: "Compare two fractions",
+  category: "assignment",
+  subject: "Mathematics",
+  term: "Term 4",
+  year: 2026,
+  dueAt: "2026-12-11T12:00:00Z",
+  instructions: "Draw a number line and explain your answer.",
+};
+
+async function fixture(role, viewport) {
+  const context = await browser.newContext({ viewport, serviceWorkers: "block", reducedMotion: "reduce" });
+  const page = await context.newPage();
+  const errors = [];
+  const requests = [];
+  const failures = new Set();
+  let writtenReceipt = null;
+  page.on("pageerror", (error) => errors.push(error.message));
+  await context.route("https://fonts.googleapis.com/**", route => route.abort());
+  await context.route("**/api/**", route => {
+    const url = new URL(route.request().url());
+    requests.push(url.pathname);
+    if (url.pathname === "/api/organizations/501/written-work/30" && route.request().method() === "POST") {
+      if (failures.has("submit-written-work")) {
+        return route.fulfill({ status: 503, json: { error: "Your answers could not be sent yet. Try again." } });
+      }
+      assert.deepEqual(route.request().postDataJSON(), { answers: ["These fractions have a common denominator."] });
+      writtenReceipt = { submittedAt: "2026-12-03T12:00:00Z", reviewedAt: null, result: null };
+      return route.fulfill({ status: 201, json: writtenReceipt });
+    }
+    if (failures.has(url.pathname)) return route.fulfill({ status: 503, json: { error: "Try again shortly." } });
+    const data = {
+      "/api/auth/user": { user: { id: role + "-fixture", firstName: "Synthetic", lastName: "Tester" } },
+      "/api/me/profile": {},
+      "/api/organization-invitations": [],
+      "/api/guardian/children": [],
+      "/api/materials": [],
+      "/api/written-exams": [],
+      "/api/my-assignments": [],
+      "/api/my-assignment-results": [],
+      "/api/learning-tools/capabilities": { quizGeneration: false, writtenExamGeneration: false, writtenMarking: false },
+      "/api/portal/me": { role, summary: { milestones: 3 }, cards: [{ href: "/admissions", label: "Admissions" }] },
+      "/api/organizations": [
+        { id: 501, name: "Synthetic School", role: "learner" },
+        { id: 502, name: "Second Synthetic School", role: "learner" },
+        { id: 503, name: "Unrelated Staff School", role: "teacher" },
+      ],
+      "/api/organizations/501/academic/my-homework": url.searchParams.has("before")
+        ? { items: [{ ...assignment, id: 11, title: "Make a shape chart", dueAt: null, instructions: null }], nextBefore: null }
+        : { items: [assignment], nextBefore: assignment.id },
+      "/api/organizations/502/academic/my-homework": { items: [], nextBefore: null },
+      "/api/organizations/501/written-work": {
+        items: [{ id: 30, title: assignment.title, dueAt: null, submittedAt: writtenReceipt?.submittedAt, reviewedAt: null }],
+        next: null,
+      },
+      "/api/organizations/501/written-work/30": {
+        id: 30, title: assignment.title, dueAt: null, receipt: writtenReceipt, previouslySubmitted: false,
+        questions: [{ prompt: "How do you compare these fractions?", maxMarks: 10 }],
+      },
+    }[url.pathname];
+    return route.fulfill(data === undefined ? { status: 404, json: {} } : { status: 200, json: data });
+  });
+  return { context, page, errors, requests, failures };
+}
+
+try {
+  const { context, page, errors, requests, failures } = await fixture("learner", { width: 390, height: 844 });
+  await page.goto(base);
+  await page.getByRole("heading", { name: "My learning space" }).waitFor();
+  const main = page.getByRole("main");
+  for (const [label, href] of actions) {
+    assert.equal(await main.getByRole("link", { name: new RegExp(label) }).getAttribute("href"), href);
+  }
+  assert.equal(requests.filter(path => path === "/api/portal/me").length, 1);
+  assert.equal(await main.getByRole("link", { name: "Admissions" }).count(), 0);
+  await main.getByRole("button", { name: "Simple view" }).click();
+  await main.getByRole("link", { name: "Admissions" }).waitFor();
+  assert.equal(await main.getByRole("button", { name: "Simple view" }).getAttribute("aria-pressed"), "false");
+
+  const nav = page.getByRole("navigation", { name: "Mobile primary navigation" });
+  const menu = nav.getByRole("button", { name: "All pages" });
+  await menu.click();
+  await page.getByRole("button", { name: "Close navigation" }).waitFor();
+  assert.equal(await page.getByRole("button", { name: "Close navigation" }).evaluate(el => el === document.activeElement), true);
+  await page.keyboard.press("Escape");
+  assert.equal(await menu.getAttribute("aria-expanded"), "false");
+  assert.equal(await menu.evaluate(el => el === document.activeElement), true);
+
+  await context.setOffline(true);
+  await page.getByRole("status").filter({ hasText: "You’re offline." }).waitFor();
+  await context.setOffline(false);
+  await page.getByText("You’re offline.", { exact: false }).waitFor({ state: "hidden" });
+
+  failures.add("/api/organizations/501/academic/my-homework");
+  await main.getByRole("link", { name: /View my homework/ }).click();
+  await page.getByRole("heading", { name: "My homework" }).waitFor();
+  assert.equal(await main.evaluate(el => el === document.activeElement), true);
+  await page.getByRole("alert").getByText("Try again shortly.").waitFor();
+  failures.clear();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await page.getByRole("heading", { name: assignment.title }).waitFor();
+  await page.getByText(assignment.instructions, { exact: true }).waitFor();
+  assert.equal(await page.getByLabel("School", { exact: true }).locator("option").count(), 2);
+  await page.getByRole("button", { name: "Load more homework" }).click();
+  await page.getByRole("heading", { name: "Make a shape chart" }).waitFor();
+  await page.getByLabel("School", { exact: true }).selectOption("502");
+  await page.getByText("There is no homework for your subjects yet.").waitFor();
+  assert.equal(await page.getByRole("heading", { name: assignment.title }).count(), 0);
+
+  const quickJump = page.getByRole("button", { name: "Quick jump to a page" });
+  await quickJump.focus();
+  await page.keyboard.press("Control+k");
+  const search = page.getByRole("combobox", { name: "Search pages" });
+  assert.equal(await search.evaluate(el => el === document.activeElement), true);
+  await search.fill("privacy");
+  await page.getByRole("option", { name: "Privacy & my rights" }).waitFor();
+  await page.keyboard.press("Escape");
+  await page.getByRole("dialog", { name: "Quick jump" }).waitFor({ state: "hidden" });
+  assert.equal(await quickJump.evaluate(el => el === document.activeElement), true);
+  await quickJump.click();
+  await search.fill("homework");
+  await search.press("Enter");
+  assert.equal(new URL(page.url()).pathname, "/homework");
+
+  await page.setViewportSize({ width: 320, height: 800 });
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll("body *")].filter(el => {
+    const rect = el.getBoundingClientRect();
+    return rect.width > 0 && rect.right > window.innerWidth + 1;
+  }).slice(0, 5).map(el => el.className)), []);
+  const axe = await new AxeBuilder({ page }).include("#main-content").withTags(["wcag2a", "wcag2aa", "wcag21aa"]).analyze();
+  assert.deepEqual(axe.violations.map(({ id, nodes }) => [id, nodes.map(({ target }) => target)]), []);
+
+  await page.getByRole("link", { name: "Open online written work" }).click();
+  await page.getByRole("heading", { name: "Written work for your school" }).waitFor();
+  await page.getByRole("button", { name: /Compare two fractions/ }).click();
+  const answer = page.getByRole("textbox", { name: /How do you compare these fractions/ });
+  const submit = page.getByRole("button", { name: "Send answers for marking" });
+  await answer.fill("These fractions have a common denominator.");
+  failures.add("submit-written-work");
+  await submit.click();
+  await page.getByRole("alert").getByText("Your answers could not be sent yet. Try again.").waitFor();
+  assert.equal(await answer.inputValue(), "These fractions have a common denominator.");
+  failures.delete("submit-written-work");
+  await submit.click();
+  await page.getByText(/Your school will mark your answers/).waitFor();
+  assert.equal(await page.getByText(/Educator’s result/).count(), 0);
+  assert.equal(await submit.count(), 0);
+  assert.deepEqual(errors, []);
+  await context.close();
+
+  const teacher = await fixture("teacher", { width: 1280, height: 800 });
+  await teacher.page.goto(base);
+  await teacher.page.getByRole("heading", { name: "Teaching desk" }).waitFor();
+  await teacher.page.getByRole("main").getByRole("link", { name: "Assessments and marking" }).waitFor();
+  await teacher.context.close();
+
+  const parent = await fixture("parent", { width: 390, height: 844 });
+  parent.failures.add("/api/guardian/children");
+  await parent.page.goto(base);
+  await parent.page.getByRole("heading", { name: "Parent and guardian space" }).waitFor();
+  await parent.page.getByRole("alert").getByText("Progress is unavailable right now.").waitFor();
+  parent.failures.clear();
+  await parent.page.getByRole("button", { name: "Try again" }).click();
+  await parent.page.getByText(/Progress appears here after/).waitFor();
+  await parent.context.close();
+
+  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, teacher actions, and guardian failure recovery.");
+} finally {
+  await browser.close();
+}
