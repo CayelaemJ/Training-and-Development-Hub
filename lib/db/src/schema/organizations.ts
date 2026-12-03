@@ -1,5 +1,5 @@
 import { sql } from "drizzle-orm";
-import { index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, varchar, real } from "drizzle-orm/pg-core";
+import { check, index, integer, jsonb, pgTable, primaryKey, serial, text, timestamp, uniqueIndex, varchar, real } from "drizzle-orm/pg-core";
 import { usersTable } from "./auth";
 import { writtenExamsTable, writtenExamAttemptsTable } from "./writtenExams";
 
@@ -74,7 +74,15 @@ export const educatorWrittenSubmissionsTable = pgTable("educator_written_submiss
  result: jsonb("result").$type<EducatorWrittenResult>(),
  reviewedAt: timestamp("reviewed_at", {withTimezone:true}),
  reviewedBy: varchar("reviewed_by").references(() => usersTable.id),
-}, t => [uniqueIndex("educator_written_one_submission").on(t.assignmentId, t.learnerId)]);
+}, t => [
+  uniqueIndex("educator_written_one_submission").on(t.assignmentId, t.learnerId),
+  check("educator_written_submissions_answers_check", sql`jsonb_typeof(${t.answers}) = 'array'`),
+  check("educator_written_submissions_result_check", sql`${t.result} IS NULL OR jsonb_typeof(${t.result}) = 'object'`),
+  check("educator_written_submissions_check", sql`
+    (${t.result} IS NULL AND ${t.reviewedAt} IS NULL AND ${t.reviewedBy} IS NULL)
+    OR (${t.result} IS NOT NULL AND ${t.reviewedAt} IS NOT NULL AND ${t.reviewedBy} IS NOT NULL)
+  `),
+]);
 export const assessorOverridesTable=pgTable("assessor_overrides",{
  id:serial("id").primaryKey(),
  submissionId:integer("submission_id").notNull().references(()=>assignmentSubmissionsTable.id,{onDelete:"cascade"}),
