@@ -2,9 +2,8 @@
     xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
     <application android:label="@string/cabo_demo_app_name" tools:replace="android:label">
-        <!-- Keep the launcher entry. Browser callbacks and shortcuts belong to the connected app. -->
-        <activity android:name=".MainActivity" android:exported="true"
-            android:launchMode="singleTop" tools:node="replace">
+        <!-- Android must be able to start the offline launcher. Demo mode ignores incoming data and the merged APK has no Internet permission. -->
+        <activity android:name=".MainActivity" android:exported="true" android:launchMode="singleTop" tools:node="replace"> <!-- nosemgrep: java.android.security.exported_activity.exported_activity -->
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

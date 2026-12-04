@@ -15,6 +15,12 @@ if grep -Fq 'android.permission.INTERNET' <<< "$badging"; then
     exit 1
 fi
 
+manifest=$("$aapt" dump xmltree "$apk" AndroidManifest.xml)
+if grep -Eq 'android.intent.action.VIEW|android.intent.category.BROWSABLE|cabo-learninghub-android|android.app.shortcuts' <<< "$manifest"; then
+    echo "The offline demo APK exposes a connected-app entry point." >&2
+    exit 1
+fi
+
 adb install -r "$apk"
 # Use Android's launcher-category lookup, which does not require CATEGORY_DEFAULT.
 launch=$(adb shell monkey -p "$package" -c android.intent.category.LAUNCHER 1)
