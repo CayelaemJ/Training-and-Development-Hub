@@ -16,6 +16,8 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
+private data class OpenSchoolExam(val work: SchoolWorkDetail, val answers: List<String>)
+
 @Composable
 internal fun NativeSchoolWrittenWorkScreen(
     loadSchools: suspend () -> List<WrittenWorkSchool>,
@@ -29,9 +31,8 @@ internal fun NativeSchoolWrittenWorkScreen(
     var schools by remember { mutableStateOf<List<WrittenWorkSchool>?>(null) }
     var school by remember { mutableStateOf<WrittenWorkSchool?>(null) }
     var page by remember { mutableStateOf<SchoolWorkPage?>(null) }
-    var detail by remember { mutableStateOf<SchoolWorkDetail?>(null) }
-    // Answers stay in this screen's memory and leave with the account or assignment.
-    var answers by remember { mutableStateOf<List<String>>(emptyList()) }
+    // Publish a single snapshot so lazy fields and the exam receipt change together.
+    var opened by remember { mutableStateOf<OpenSchoolExam?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var confirmDiscard by remember { mutableStateOf(false) }
@@ -68,14 +69,13 @@ internal fun NativeSchoolWrittenWorkScreen(
 
     fun back(discard: Boolean = false) {
         if (busy) return
-        if (!discard && detail != null && answers.any(String::isNotBlank)) {
+        if (!discard && opened?.answers?.any(String::isNotBlank) == true) {
             confirmDiscard = true
             return
         }
         message = null
-        if (detail != null) {
-            detail = null
-            answers = emptyList()
+        if (opened != null) {
+            opened = null
             checkSubmission = false
         } else if (school != null && (schools?.size ?: 0) > 1) {
             school = null
@@ -103,7 +103,9 @@ internal fun NativeSchoolWrittenWorkScreen(
         }
     }) { insets ->
         val selected = school
-        val current = detail
+        val screen = opened
+        val current = screen?.work
+        val draft = screen?.answers.orEmpty()
         val assignments = page
         LazyColumn(Modifier.fillMaxSize().padding(insets).testTag("school-written-work-content"), contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(14.dp)) {
@@ -133,9 +135,9 @@ internal fun NativeSchoolWrittenWorkScreen(
                 items(assignments?.items.orEmpty(), key = { it.id }) { assignment ->
                     OutlinedButton(onClick = {
                         run("The exam could not be opened. Try again or ask your school for help.") {
-                            val opened = loadAssignment(selected.id, assignment.id)
-                            answers = List(opened.questions.size) { "" }
-                            detail = opened
+                            val work = loadAssignment(selected.id, assignment.id)
+                            val canAnswer = work.receipt == null && !work.previouslySubmitted
+                            opened = OpenSchoolExam(work, if (canAnswer) List(work.questions.size) { "" } else emptyList())
                         }
                     }, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
                         .testTag("school-written-work-${assignment.id}")) {
@@ -173,7 +175,7 @@ internal fun NativeSchoolWrittenWorkScreen(
                             run("Marking status could not be refreshed. Try again.") {
                                 val refreshed = loadAssignment(selected.id, current.id)
                                 require(refreshed.receipt != null)
-                                detail = refreshed
+                                opened = OpenSchoolExam(refreshed, emptyList())
                             }
                         }, enabled = !busy, modifier = Modifier.heightIn(min = 48.dp)) { Text("Refresh marking status") }
                     }
@@ -187,30 +189,31 @@ internal fun NativeSchoolWrittenWorkScreen(
                 } else {
                     current.questions.forEachIndexed { index, question -> item(key = "question-$index") {
                         Text(question.prompt, style = MaterialTheme.typography.bodyLarge)
-                        OutlinedTextField(value = answers[index], onValueChange = { value ->
-                            if (value.length <= NativeSchoolWrittenWork.MAX_ANSWER_LENGTH) {
-                                answers = answers.toMutableList().also { it[index] = value }
+                        OutlinedTextField(value = draft.getOrNull(index).orEmpty(), onValueChange = { value ->
+                            val active = opened
+                            if (!busy && active != null && active.work.id == current.id && index in active.answers.indices &&
+                                value.length <= NativeSchoolWrittenWork.MAX_ANSWER_LENGTH) {
+                                opened = active.copy(answers = active.answers.toMutableList().also { it[index] = value })
                             }
                         }, enabled = !busy, minLines = 3,
                             label = { Text("Answer ${index + 1} · ${question.maxMarks} marks") },
-                            supportingText = { Text("${answers[index].length} / 6000 characters") },
+                            supportingText = { Text("${draft.getOrNull(index).orEmpty().length} / 6000 characters") },
                             modifier = Modifier.fillMaxWidth().testTag("school-written-answer-$index"))
                     } }
                     item {
                         Button(onClick = {
-                            if (NativeSchoolWrittenWork.submission(answers) == null) {
+                            if (NativeSchoolWrittenWork.submission(draft) == null) {
                                 message = "Shorten your answers and remove unsupported characters before submitting."
                             } else run("We could not confirm your submission. Check your connection or deadline, then retry with the same answers.") {
                                 checkSubmission = true
-                                val saved = submit(selected.id, current.id, answers)
-                                detail = current.copy(receipt = saved)
-                                answers = emptyList()
+                                val saved = submit(selected.id, current.id, draft)
+                                opened = OpenSchoolExam(current.copy(receipt = saved), emptyList())
                                 checkSubmission = false
                                 page = page?.let { old -> old.copy(items = old.items.map { entry ->
                                     if (entry.id == current.id) entry.copy(submittedAt = saved.submittedAt) else entry
                                 }) }
                             }
-                        }, enabled = !busy && answers.all(String::isNotBlank), modifier = Modifier.fillMaxWidth()
+                        }, enabled = !busy && draft.size == current.questions.size && draft.all(String::isNotBlank), modifier = Modifier.fillMaxWidth()
                             .heightIn(min = 48.dp).testTag("submit-school-written-work")) { Text("Send answers to my school") }
                     }
                     if (checkSubmission) item {
@@ -220,8 +223,7 @@ internal fun NativeSchoolWrittenWorkScreen(
                                 if (refreshed.receipt == null && !refreshed.previouslySubmitted) {
                                     message = "Your school has no submission yet. Your answers are still here."
                                 } else {
-                                    detail = refreshed
-                                    answers = emptyList()
+                                    opened = OpenSchoolExam(refreshed, emptyList())
                                     checkSubmission = false
                                 }
                             }
