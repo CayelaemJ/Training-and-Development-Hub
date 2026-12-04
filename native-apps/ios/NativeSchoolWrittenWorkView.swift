@@ -164,8 +164,8 @@ private struct NativeSchoolWrittenAssignmentView: View {
         .navigationTitle("Written exam")
         .navigationBarBackButtonHidden(hasDraft || busy)
         .toolbar {
-            if hasDraft {
-                ToolbarItem(placement: .navigationBarLeading) {
+            ToolbarItem(placement: .navigationBarLeading) {
+                if hasDraft {
                     Button("Back") { confirmDiscard = true }.disabled(busy)
                 }
             }
