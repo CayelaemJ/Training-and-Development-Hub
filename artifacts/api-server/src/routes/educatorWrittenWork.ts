@@ -18,9 +18,11 @@ const router: IRouter = Router();
 const id = z.coerce.number().int().positive().max(2147483647);
 const cursor = id.optional();
 const pageSize = 20;
+const persistedText = (min: number, max: number) =>
+  z.string().trim().min(min).max(max).refine((value) => !value.includes("\u0000"));
 const answersInput = z
   .object({
-    answers: z.array(z.string().trim().min(1).max(6000)).min(1).max(15),
+    answers: z.array(persistedText(1, 6000)).min(1).max(15),
   })
   .strict()
   .refine((input) => Buffer.byteLength(JSON.stringify(input)) < 80_000);
@@ -31,7 +33,7 @@ const marksInput = z
         z
           .object({
             awardedMarks: z.number().min(0).multipleOf(0.01),
-            feedback: z.string().trim().min(2).max(2000),
+            feedback: persistedText(2, 2000),
           })
           .strict(),
       )

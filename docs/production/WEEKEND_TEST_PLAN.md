@@ -47,6 +47,8 @@ Budget per warm loopback run is p95 150 ms for liveness and 400 ms for database 
 
 ## Native build and device checks
 
+On each native client, open a school-authored assignment with a synthetic learner account. Interrupt the response to a submission, confirm the answers remain on screen, then check the receipt or resubmit the same answers. Verify the educator sees one pending submission and the learner sees no mark until review. Reopen after marking and confirm each question's feedback. Test school switching, revoked group membership, large text and logout with unsent answers. Author and mark in the web workspace for this test.
+
 - **Android**. Use the JDK and Android SDK pinned by `native-android-debug.yml` and the repository Gradle wrapper. From `native-apps/android`, run `./gradlew :app:testDebugUnitTest :app:lintRelease :app:assembleDebug` and run `./gradlew :app:connectedDebugAndroidTest` with an emulator. Use the signed release workflow for an APK/AAB.
 - **iOS**. Use Xcode 26 and XcodeGen on macOS. From `native-apps/ios`, run `xcodegen generate`, then the simulator build and test commands in `.github/workflows/native-ios-verify.yml`. Validate Keychain, refresh, VoiceOver, Dynamic Type, sign-out and account switching on devices before signing.
 - **Windows**. Run `dotnet test native-apps/windows/CABO.Native.Tests/CABO.Native.Tests.csproj -c Release`. On Windows run the MSBuild, installer smoke and signing instructions in `.github/workflows/native-windows-verify.yml` and `.github/workflows/windows-release.yml`. Verify DPAPI, device updates, uninstall and NVDA.

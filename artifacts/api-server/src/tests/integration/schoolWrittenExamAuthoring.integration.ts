@@ -75,12 +75,16 @@ export async function verifySchoolWrittenExamAuthoring(
     assert.equal(learner.status, 200);
     assert.deepEqual(learner.data.questions, [{ prompt: draft.questions[0].prompt, maxMarks: 10 }]);
     assert.ok(!(await call("learner-a", "/my-assignments")).data.some((item: any) => item.id === first.data.id));
+    assert.equal((await call("learner-a", path, { body: { answers: ["Answer\u0000"] } })).status, 400);
     assert.equal((await call("learner-a", path, { body: { answers: ["Scale both by the same amount."] } })).status, 201);
     const queue = "/organizations/1/written-submissions";
     const awaiting = (await call("marking-assessor", queue)).data.items.find((entry: any) => entry.title === draft.title);
     assert.ok(awaiting);
     const marking = await call("marking-assessor", queue + "/" + awaiting.id);
     assert.equal(marking.data.questions[0].rubric, draft.questions[0].rubric);
+    assert.equal((await call("marking-assessor", queue + "/" + awaiting.id + "/review", {
+      body: { marks: [{ awardedMarks: 8, feedback: "Feedback\u0000" }] },
+    })).status, 400);
     const review = await call("marking-assessor", queue + "/" + awaiting.id + "/review", {
       body: { marks: [{ awardedMarks: 8, feedback: "Correct method. Include a numerical example." }] },
     });

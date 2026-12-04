@@ -36,6 +36,7 @@ internal fun NativeExamManagementScreen(
     assign: suspend (Int, Int, Int, String?) -> Unit,
     overrideMark: suspend (Int, Int, Int, Double, String) -> Unit,
     createExam: () -> Unit,
+    openLearnerWork: (() -> Unit)? = null,
     close: () -> Unit
 ) {
     val scope = rememberCoroutineScope()
@@ -57,6 +58,10 @@ internal fun NativeExamManagementScreen(
             style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Button(onClick = createExam, enabled = !busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
             Text("Create a written exam")
+        }
+        if (openLearnerWork != null) {
+            OutlinedButton(onClick = openLearnerWork, enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Open my school exams") }
         }
         if (workspaces.isEmpty()) {
             Text("No organization owner/admin assignment workspace is available for this signed-in account.")

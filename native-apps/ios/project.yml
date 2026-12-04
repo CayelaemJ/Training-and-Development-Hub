@@ -24,6 +24,8 @@ targets:
       - path: NativeMaterialTutor.swift
       - path: NativeMaterialUploadView.swift
       - path: NativeWrittenExamView.swift
+      - path: NativeSchoolWrittenWork.swift
+      - path: NativeSchoolWrittenWorkView.swift
       - path: NativeExamManagementView.swift
       - path: NativeSupportRequestView.swift
       - path: NativeStaffSupportView.swift

@@ -414,7 +414,6 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
     @Published var quizzes: [String] = []
     @Published var quizSummaries: [NativeQuizSummary] = []
     @Published var writtenExams: [NativeWrittenExam] = []
-    @Published var writtenAssignments: [NativeWrittenExamAssignment] = []
     @Published var examManagementWorkspaces: [NativeExamManagementWorkspace] = []
     @Published var canManageExamAssignments = false
     @Published var examManagementBusy = false
@@ -706,7 +705,6 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
             var nextQuizzes: [String] = []
             var nextQuizSummaries: [NativeQuizSummary] = []
             var nextWrittenExams: [NativeWrittenExam] = []
-            var nextWrittenAssignments: [NativeWrittenExamAssignment] = []
             var nextExamManagementWorkspaces: [NativeExamManagementWorkspace] = []
             var nextGuidance = ""
             var nextGuardianReports: [NativeGuardianReport] = []
@@ -858,10 +856,6 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
                         from: await request("api/written-exams")))?.prefix(30) ?? [])
                 }
                 if verifiedRole == "learner" {
-                    nextWrittenAssignments = Array((try? JSONDecoder().decode([NativeWrittenExamAssignment].self,
-                        from: await request("api/my-assignments")))?.prefix(100) ?? [])
-                }
-                if verifiedRole == "learner" {
                     for organizationId in Array((decoded["organizationIds"] as? [Int] ?? []).prefix(5)) {
                         do {
                             let data = try await request("api/organizations/\(organizationId)/report-issuance/me")
@@ -993,7 +987,6 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
             quizzes = nextQuizzes
             quizSummaries = nextQuizSummaries
             writtenExams = nextWrittenExams
-            writtenAssignments = nextWrittenAssignments
             examManagementWorkspaces = nextExamManagementWorkspaces
             canManageExamAssignments = nextCanManageExamAssignments
             status = "Connected securely to CABO"
@@ -1512,10 +1505,36 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
         return exam
     }
 
-    func loadAssignedWrittenExam(assignmentId: Int) async throws -> NativeWrittenExam {
-        guard role == "learner", assignmentId > 0 else { throw NSError(domain: "CABO", code: 403) }
-        let data = try await request("api/assignments/\(assignmentId)/exam")
-        return try JSONDecoder().decode(NativeWrittenExam.self, from: data)
+    func fetchWrittenWorkSchools() async throws -> [NativeWrittenWorkSchool] {
+        guard role == "learner" else { throw NSError(domain: "CABO", code: 403) }
+        let data = try await request("api/organizations")
+        return try JSONDecoder().decode([NativeWrittenWorkSchool].self, from: data).filter(\.isLearnerMembership)
+    }
+
+    func fetchSchoolWrittenWork(school: Int, after: Int?) async throws -> NativeSchoolWorkPage {
+        guard role == "learner", school > 0, after.map({ $0 > 0 }) ?? true else { throw NSError(domain: "CABO", code: 403) }
+        let query = after.map { "?after=\($0)" } ?? ""
+        let data = try await request("api/organizations/\(school)/written-work\(query)")
+        let page = try JSONDecoder().decode(NativeSchoolWorkPage.self, from: data)
+        guard page.isValid(after: after) else { throw NSError(domain: "CABO", code: 502) }
+        return page
+    }
+
+    func fetchSchoolWrittenAssignment(school: Int, assignment: Int) async throws -> NativeSchoolWorkDetail {
+        guard role == "learner", school > 0, assignment > 0 else { throw NSError(domain: "CABO", code: 403) }
+        let data = try await request("api/organizations/\(school)/written-work/\(assignment)")
+        let work = try JSONDecoder().decode(NativeSchoolWorkDetail.self, from: data)
+        guard work.isValid(for: assignment) else { throw NSError(domain: "CABO", code: 502) }
+        return work
+    }
+
+    func submitSchoolWrittenWork(school: Int, assignment: Int, answers: [String]) async throws -> NativeSchoolWorkReceipt {
+        guard role == "learner", school > 0, assignment > 0 else { throw NSError(domain: "CABO", code: 403) }
+        let data = try await request("api/organizations/\(school)/written-work/\(assignment)", method: "POST",
+            body: NativeSchoolWrittenWork.submission(answers))
+        let receipt = try JSONDecoder().decode(NativeSchoolWorkReceipt.self, from: data)
+        guard receipt.isValid(questionCount: answers.count) else { throw NSError(domain: "CABO", code: 502) }
+        return receipt
     }
 
     func loadWrittenExam(id: Int) async throws -> NativeWrittenExam {
@@ -1524,17 +1543,12 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
         return try JSONDecoder().decode(NativeWrittenExam.self, from: data)
     }
 
-    func submitWrittenExam(id: Int, answers: [String], assignmentId: Int? = nil) async throws -> NativeWrittenExamResult {
+    func submitWrittenExam(id: Int, answers: [String]) async throws -> NativeWrittenExamResult {
         guard (role == "learner" || canManageExamAssignments), id > 0, !answers.isEmpty, answers.count <= 15,
               answers.allSatisfy({ $0.count <= 15_000 }) else {
             throw NSError(domain: "CABO", code: 400)
         }
-        var payload: [String: Any] = ["answers": answers]
-        if let assignmentId {
-            guard assignmentId > 0 else { throw NSError(domain: "CABO", code: 400) }
-            payload["assignmentId"] = assignmentId
-        }
-        let body = try JSONSerialization.data(withJSONObject: payload)
+        let body = try JSONSerialization.data(withJSONObject: ["answers": answers])
         let data = try await request("api/written-exams/\(id)/attempts",
             method: "POST", body: body, timeoutInterval: 85)
         return try JSONDecoder().decode(NativeWrittenExamResult.self, from: data)
@@ -2193,7 +2207,7 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
     func resetAccountState() {
         role = nil; summary = []; workspaces = []
         materials = []; materialSummaries = []; quizzes = []; quizSummaries = []
-        writtenExams = []; writtenAssignments = []
+        writtenExams = []
         examManagementWorkspaces = []; canManageExamAssignments = false; examManagementBusy = false
         guardians = []; notificationPreferences = NativeNotificationPreferences.unavailable
         guardianReviewWorkspaces = []; reportIssuanceWorkspaces = []
@@ -2221,7 +2235,7 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
         let empty: [Bool] = [
             role == nil, summary.isEmpty, workspaces.isEmpty,
             materials.isEmpty, materialSummaries.isEmpty, quizzes.isEmpty, quizSummaries.isEmpty,
-            writtenExams.isEmpty, writtenAssignments.isEmpty, examManagementWorkspaces.isEmpty,
+            writtenExams.isEmpty, examManagementWorkspaces.isEmpty,
             !canManageExamAssignments, guardians.isEmpty, notificationPreferences.schools.isEmpty,
             guardianReviewWorkspaces.isEmpty, reportIssuanceWorkspaces.isEmpty,
             schoolOperations.isEmpty, assessmentWorkspaces.isEmpty,

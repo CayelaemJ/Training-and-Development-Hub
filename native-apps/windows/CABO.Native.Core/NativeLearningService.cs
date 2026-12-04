@@ -698,15 +698,73 @@ public sealed partial class NativeLearningService : IDisposable
         return ParseAttempt(json.RootElement, quizId);
     }
 
-    public async Task<IReadOnlyList<WrittenAssignment>> AssignmentsAsync(CancellationToken cancellation)
+    public async Task<WrittenAssignmentPage> AssignmentsAsync(int school, int? after, CancellationToken cancellation)
     {
-        using var json = await GetAsync("api/my-assignments", cancellation).ConfigureAwait(false);
-        return NativeJson.Root(json.RootElement, 60).Select(r => new WrittenAssignment(
-                NativeJson.Int(r, "id"), NativeJson.Int(r, "examId"), NativeJson.Str(r, "title", 200),
-                NativeJson.Int(r, "organizationId"), NativeJson.Str(r, "organization", 200),
-                NativeJson.OptStr(r, "dueAt", 40)))
-            .Where(a => a.Id > 0 && a.ExamId > 0 && a.OrganizationId > 0 && a.Title.Length > 0 && a.Organization.Length > 0)
-            .ToArray();
+        if (school <= 0 || after is <= 0) throw new ArgumentException("Invalid school or page.");
+        var query = after is { } cursor ? $"?after={cursor}" : "";
+        using var json = await GetAsync($"api/organizations/{school}/written-work{query}", cancellation).ConfigureAwait(false);
+        var root = json.RootElement;
+        if (!NativeJson.Has(root, "items", out var rows) || rows.ValueKind != JsonValueKind.Array || rows.GetArrayLength() > 20)
+            throw new JsonException("Invalid written assignment page.");
+        var items = rows.EnumerateArray().Select(r => new WrittenAssignment(
+            NativeJson.Int(r, "id"), NativeJson.Str(r, "title", 200), NativeJson.OptStr(r, "dueAt", 40),
+            NativeJson.OptStr(r, "submittedAt", 40), NativeJson.OptStr(r, "reviewedAt", 40))).ToArray();
+        var previous = after ?? 0;
+        foreach (var item in items)
+        {
+            if (item.Id <= previous || item.Title.Length == 0) throw new JsonException("Invalid written assignment order.");
+            previous = item.Id;
+        }
+        var next = NativeJson.OptInt(root, "next");
+        if (next is not null && next != items.LastOrDefault()?.Id) throw new JsonException("Invalid written assignment cursor.");
+        return new WrittenAssignmentPage(items, next);
+    }
+
+    public async Task<WrittenAssignmentDetail> WrittenAssignmentAsync(int school, int assignment, CancellationToken cancellation)
+    {
+        if (school <= 0 || assignment <= 0) throw new ArgumentException("Invalid school or assignment.");
+        using var json = await GetAsync($"api/organizations/{school}/written-work/{assignment}", cancellation).ConfigureAwait(false);
+        var root = json.RootElement;
+        var questions = NativeJson.Arr(root, "questions", 16).Select(q => new WrittenAssignmentQuestion(
+            NativeJson.Str(q, "prompt", 1000), NativeJson.Int(q, "maxMarks"))).ToArray();
+        if (NativeJson.Int(root, "id") != assignment || questions.Length is < 1 or > 15 ||
+            questions.Any(q => q.MaxMarks is < 1 or > 25 || q.Prompt.Length == 0))
+            throw new JsonException("Invalid written assignment.");
+        var receipt = NativeJson.Has(root, "receipt", out var r) && r.ValueKind != JsonValueKind.Null
+            ? ParseWrittenReceipt(r, questions.Length) : null;
+        return new WrittenAssignmentDetail(assignment, NativeJson.Str(root, "title", 200),
+            NativeJson.OptStr(root, "dueAt", 40), questions, receipt, NativeJson.Bool(root, "previouslySubmitted"));
+    }
+
+    public async Task<WrittenAssignmentReceipt> SubmitWrittenAssignmentAsync(int school, int assignment,
+        IReadOnlyList<string> answers, CancellationToken cancellation)
+    {
+        var trimmed = answers.Select(answer => answer.Trim()).ToArray();
+        var payload = new { answers = trimmed };
+        if (school <= 0 || assignment <= 0 || trimmed.Length is < 1 or > 15 ||
+            trimmed.Any(answer => answer.Length is < 1 or > 6000 || answer.Contains('\0')) ||
+            JsonSerializer.SerializeToUtf8Bytes(payload).Length >= 80_000)
+            throw new ArgumentException("Enter one answer per question within the allowed length.");
+        using var json = await SendAsync(HttpMethod.Post, $"api/organizations/{school}/written-work/{assignment}",
+            payload, cancellation).ConfigureAwait(false);
+        return ParseWrittenReceipt(json.RootElement, trimmed.Length);
+    }
+
+    private static WrittenAssignmentReceipt ParseWrittenReceipt(JsonElement root, int questionCount)
+    {
+        var submittedAt = NativeJson.Str(root, "submittedAt", 40);
+        if (submittedAt.Length == 0) throw new JsonException("The written receipt has no submission time.");
+        if (!NativeJson.Has(root, "result", out var result) || result.ValueKind == JsonValueKind.Null)
+            return new WrittenAssignmentReceipt(submittedAt, null);
+        var awarded = NativeJson.OptDouble(result, "awardedMarks") ?? -1;
+        var max = NativeJson.OptDouble(result, "maxMarks") ?? 0;
+        var marks = NativeJson.Arr(result, "marks", 16).Select(mark => new WrittenAssignmentFeedback(
+            NativeJson.OptDouble(mark, "awardedMarks") ?? -1, NativeJson.OptDouble(mark, "maxMarks") ?? 0,
+            NativeJson.Str(mark, "feedback", 2000))).ToArray();
+        if (awarded < 0 || max <= 0 || awarded > max || marks.Length != questionCount ||
+            marks.Any(mark => mark.AwardedMarks < 0 || mark.MaxMarks <= 0 || mark.AwardedMarks > mark.MaxMarks))
+            throw new JsonException("Invalid written assignment marks.");
+        return new WrittenAssignmentReceipt(submittedAt, new WrittenAssignmentResult(awarded, max, marks));
     }
 
     public async Task<LearnerJourney> JourneyAsync(CancellationToken cancellation)
