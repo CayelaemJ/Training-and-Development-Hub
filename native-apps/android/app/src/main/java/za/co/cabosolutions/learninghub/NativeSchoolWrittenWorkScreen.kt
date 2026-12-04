@@ -143,7 +143,7 @@ internal fun NativeSchoolWrittenWorkScreen(
                         .testTag("school-written-work-${assignment.id}")) {
                         Column {
                             Text(assignment.title)
-                            assignment.dueAt?.let { Text("Due ${it.take(10)}") }
+                            assignment.dueAt?.let { Text("Due ${NativeSchoolWrittenWork.dueDate(it)}") }
                             if (assignment.reviewedAt != null) Text("Marked by your school")
                             else if (assignment.submittedAt != null) Text("Submitted · Waiting for marking")
                         }
@@ -160,7 +160,7 @@ internal fun NativeSchoolWrittenWorkScreen(
             } else {
                 item {
                     Text(current.title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
-                    current.dueAt?.let { Text("Due ${it.take(10)}") }
+                    current.dueAt?.let { Text("Due ${NativeSchoolWrittenWork.dueDate(it)}") }
                 }
                 val receipt = current.receipt
                 if (receipt != null) {

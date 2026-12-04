@@ -59,7 +59,7 @@ private struct NativeSchoolWrittenAssignmentsView: View {
                     school: school.id, assignment: assignment.id)) {
                     VStack(alignment: .leading, spacing: 4) {
                         Text(assignment.title)
-                        if let due = assignment.dueAt { Text("Due \(due.prefix(10))").font(.footnote) }
+                        if let due = assignment.dueAt { Text("Due \(NativeSchoolWrittenWork.dueDate(due))").font(.footnote) }
                         if assignment.reviewedAt != nil { Text("Marked by your school").font(.footnote) }
                         else if assignment.submittedAt != nil { Text("Submitted · Waiting for marking").font(.footnote) }
                     }
@@ -113,7 +113,7 @@ private struct NativeSchoolWrittenAssignmentView: View {
             if let work = work {
                 Section {
                     Text(work.title).font(.headline).accessibilityAddTraits(.isHeader)
-                    if let due = work.dueAt { Text("Due \(due.prefix(10))").foregroundColor(.secondary) }
+                    if let due = work.dueAt { Text("Due \(NativeSchoolWrittenWork.dueDate(due))").foregroundColor(.secondary) }
                 }
                 if let receipt = receipt {
                     Section {

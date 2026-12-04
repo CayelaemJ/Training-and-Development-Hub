@@ -81,6 +81,18 @@ struct NativeSchoolWorkReceipt: Decodable {
 enum NativeSchoolWrittenWork {
     static let answerLimit = 6000
 
+    static func dueDate(_ iso: String, zone: TimeZone = .current, locale: Locale = .current) -> String {
+        let parser = ISO8601DateFormatter()
+        parser.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        guard let value = parser.date(from: iso) else { return iso }
+        let local = DateFormatter()
+        local.locale = locale
+        local.timeZone = zone
+        local.dateStyle = .medium
+        local.timeStyle = .short
+        return local.string(from: value)
+    }
+
     static func submission(_ answers: [String]) throws -> Data {
         let trimmed = answers.map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
         guard (1...15).contains(trimmed.count), trimmed.allSatisfy({

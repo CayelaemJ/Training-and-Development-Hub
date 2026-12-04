@@ -41,4 +41,11 @@ final class NativeSchoolWrittenWorkTests: XCTestCase {
         XCTAssertThrowsError(try NativeSchoolWrittenWork.submission([String(repeating: "😀", count: 3001)]))
         XCTAssertThrowsError(try NativeSchoolWrittenWork.submission(Array(repeating: String(repeating: "é", count: 6000), count: 15)))
     }
+
+    func testDeadlineNearMidnightDisplaysTheLocalDayAndTime() throws {
+        let zone = try XCTUnwrap(TimeZone(identifier: "Africa/Johannesburg"))
+        let local = NativeSchoolWrittenWork.dueDate("2026-12-04T22:30:00.000Z", zone: zone, locale: Locale(identifier: "en_GB"))
+        XCTAssertTrue(local.contains("5 Dec"), local)
+        XCTAssertTrue(local.contains("00:30"), local)
+    }
 }

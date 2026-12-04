@@ -2,6 +2,11 @@ package za.co.cabosolutions.learninghub
 
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.DateFormat
+import java.text.ParseException
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 internal data class WrittenWorkSchool(val id: Int, val name: String)
 internal data class SchoolWorkItem(
@@ -19,6 +24,20 @@ internal data class SchoolWorkDetail(
 
 internal object NativeSchoolWrittenWork {
     const val MAX_ANSWER_LENGTH = 6000
+
+    fun dueDate(iso: String, zone: TimeZone = TimeZone.getDefault(), locale: Locale = Locale.getDefault()): String {
+        val parsed = try {
+            SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).apply {
+                isLenient = false
+                timeZone = TimeZone.getTimeZone("UTC")
+            }.parse(iso)
+        } catch (_: ParseException) {
+            null
+        }
+        return parsed?.let { DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT, locale).apply {
+            timeZone = zone
+        }.format(it) } ?: iso
+    }
 
     fun schools(rows: JSONArray): List<WrittenWorkSchool> = (0 until rows.length()).mapNotNull { index ->
         val row = rows.getJSONObject(index)
