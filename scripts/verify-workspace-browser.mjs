@@ -36,6 +36,7 @@ async function fixture(role, viewport) {
   const requests = [];
   const failures = new Set();
   let writtenReceipt = null;
+  let markPublished = false;
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://fonts.googleapis.com/**", route => route.abort());
   await context.route("**/api/**", route => {
@@ -48,6 +49,13 @@ async function fixture(role, viewport) {
       assert.deepEqual(route.request().postDataJSON(), { answers: ["These fractions have a common denominator."] });
       writtenReceipt = { submittedAt: "2026-12-03T12:00:00Z", reviewedAt: null, result: null };
       return route.fulfill({ status: 201, json: writtenReceipt });
+    }
+    if (url.pathname === "/api/organizations/503/academic/written-marks/30/publish") {
+      assert.deepEqual(route.request().postDataJSON(), {
+        reason: "Checked the converted written mark.", expectedMarks: 40, assessmentMax: 50,
+      });
+      markPublished = true;
+      return route.fulfill({ status: 201, json: { gradeId: 17, marks: 40 } });
     }
     if (failures.has(url.pathname)) return route.fulfill({ status: 503, json: { error: "Try again shortly." } });
     const data = {
@@ -66,6 +74,18 @@ async function fixture(role, viewport) {
         { id: 502, name: "Second Synthetic School", role: "learner" },
         { id: 503, name: "Unrelated Staff School", role: "teacher" },
       ],
+      "/api/organizations/501/academic": { courses: [], periods: [], settings: null },
+      "/api/organizations/501/academic/assessments": [],
+      "/api/organizations/501/academic/my-report": { results: [], assessments: [] },
+      "/api/organizations/503/academic": { courses: [], periods: [], settings: null },
+      "/api/organizations/503/academic/assessments": [],
+      "/api/organizations/503/academic/my-report": { results: [], assessments: [] },
+      "/api/organizations/503/academic/reports": { resultCount: 0, averageScore: null, results: [] },
+      "/api/organizations/503/academic/pending-exams": [],
+      "/api/organizations/503/academic/pending-written-marks": {
+        items: markPublished ? [] : [{ id: 30, title: "Written exercise", learnerId: "fictional-learner",
+          awardedMarks: 8, maxMarks: 10, proposedMarks: 40, assessmentMax: 50 }], next: null,
+      },
       "/api/organizations/501/academic/my-homework": url.searchParams.has("before")
         ? { items: [{ ...assignment, id: 11, title: "Make a shape chart", dueAt: null, instructions: null }], nextBefore: null }
         : { items: [assignment], nextBefore: assignment.id },
@@ -173,6 +193,17 @@ try {
   await teacher.page.goto(base);
   await teacher.page.getByRole("heading", { name: "Teaching desk" }).waitFor();
   await teacher.page.getByRole("main").getByRole("link", { name: "Assessments and marking" }).waitFor();
+  await teacher.page.goto(base + "/academics");
+  await teacher.page.getByRole("heading", { name: "School & university centre" }).waitFor();
+  await teacher.page.getByRole("combobox", { name: "Institution", exact: true }).selectOption("503");
+  await teacher.page.getByText(/Gradebook mark 40\/50/).waitFor();
+  await teacher.page.getByRole("button", { name: "Review publication" }).click();
+  assert.equal(await teacher.page.getByRole("button", { name: "Publish to gradebook" }).isDisabled(), true);
+  await teacher.page.getByLabel("Reason for publishing the mark").fill("Checked the converted written mark.");
+  await teacher.page.getByRole("button", { name: "Publish to gradebook" }).click();
+  await teacher.page.getByText("The written mark was published to the gradebook.").waitFor();
+  await teacher.page.getByText("No linked marks are ready to publish on this page.").waitFor();
+  assert.deepEqual(teacher.errors, []);
   await teacher.context.close();
 
   const parent = await fixture("parent", { width: 390, height: 844 });
@@ -185,7 +216,7 @@ try {
   await parent.page.getByText(/Progress appears here after/).waitFor();
   await parent.context.close();
 
-  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, teacher actions, and guardian failure recovery.");
+  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, educator grade publication, teacher actions, and guardian failure recovery.");
 } finally {
   await browser.close();
 }

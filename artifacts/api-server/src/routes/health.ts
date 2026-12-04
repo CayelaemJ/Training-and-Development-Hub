@@ -38,7 +38,7 @@ router.get("/readyz", async (_req, res) => {
   res.setHeader("Cache-Control", "no-store");
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    const tables = ["educator_written_submissions"];
+    const tables = ["educator_written_submissions", "academic_written_grade_reviews"];
     if (process.env.ENABLE_LEARNER_SUCCESS_LOOP === "true") {
       tables.push("learner_support_tickets", "education_framework_versions", "support_recommendations");
     }
