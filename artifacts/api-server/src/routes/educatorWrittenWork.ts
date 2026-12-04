@@ -1,3 +1,4 @@
+import { examForAssignedSchool } from "../lib/schoolWrittenExams";
 import { Router, type IRouter, type Request, type Response } from "express";
 import { and, asc, eq, exists, gt, inArray, isNull } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -91,7 +92,7 @@ function learnerAssignments(
         eq(schoolMembers.role, "learner"),
       ),
     )
-    .innerJoin(exams, eq(exams.id, assignments.examId));
+    .innerJoin(exams, and(eq(exams.id, assignments.examId), examForAssignedSchool(assignments.organizationId)));
 }
 
 function learnerReceipt(
@@ -384,7 +385,7 @@ router.get("/organizations/:orgId/written-submissions", async (req, res) => {
         eq(groups.organizationId, org.data),
       ),
     )
-    .innerJoin(exams, eq(exams.id, assignments.examId))
+    .innerJoin(exams, and(eq(exams.id, assignments.examId), examForAssignedSchool(assignments.organizationId)))
     .innerJoin(users, eq(users.id, submissions.learnerId))
     .where(
       and(
@@ -418,7 +419,7 @@ function reviewerSubmission(organizationId: number, submissionId: number) {
         eq(groups.organizationId, organizationId),
       ),
     )
-    .innerJoin(exams, eq(exams.id, assignments.examId))
+    .innerJoin(exams, and(eq(exams.id, assignments.examId), examForAssignedSchool(assignments.organizationId)))
     .where(
       and(
         eq(assignments.organizationId, organizationId),

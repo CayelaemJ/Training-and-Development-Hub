@@ -15,3 +15,5 @@ Render remains the existing API and web origin. The Cloudflare container is a ga
 ## Rollback
 
 Disable the relevant feature or block candidate routing first. Restore the prior verified build using the approved host’s rollback action and recheck liveness and readiness. The additive tables retain submitted privacy and educational-review records. Leave their data in place and evaluate service compatibility before changing the schema. A full snapshot restore can lose newer records and requires explicit approval, incident ownership and a tested recovery plan.
+
+Once a school-authored exam exists, keep an API build that enforces school-scoped exam reads and assignment during rollback. A client rollback can use that API. If the API needs replacement, keep the written-exam routes unavailable until a compatible build is verified. Preserve authoring, submission and gradebook rows.

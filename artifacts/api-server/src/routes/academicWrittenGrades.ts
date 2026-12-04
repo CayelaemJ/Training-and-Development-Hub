@@ -1,3 +1,4 @@
+import { examForAssignedSchool } from "../lib/schoolWrittenExams";
 import { Router, type IRouter } from "express";
 import { and, eq, exists, gt, inArray, isNotNull, notExists, or, sql } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -16,6 +17,7 @@ import {
   learnerGroupMembersTable as groupMembers,
   learnerGroupsTable as groups,
   organizationMembersTable as members,
+  writtenExamsTable as exams,
 } from "@workspace/db";
 
 const router: IRouter = Router();
@@ -63,6 +65,7 @@ function currentWrittenGrades(executor: Pick<typeof db, "select">, org: number, 
     }).from(submissions)
       .innerJoin(assignments, and(eq(assignments.id, submissions.assignmentId), eq(assignments.organizationId, org)))
       .innerJoin(groups, and(eq(groups.id, assignments.groupId), eq(groups.organizationId, org)))
+      .innerJoin(exams, and(eq(exams.id, assignments.examId), examForAssignedSchool(org)))
       .innerJoin(links, eq(links.assignmentId, assignments.id))
       .innerJoin(assessments, and(eq(assessments.id, links.assessmentId), eq(assessments.organizationId, org)))
       .innerJoin(courses, and(eq(courses.id, assessments.courseId), eq(courses.organizationId, org))),

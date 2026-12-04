@@ -20,7 +20,7 @@ CREATE TABLE study_materials(id serial PRIMARY KEY,user_id varchar,title varchar
 CREATE TABLE material_upload_blobs(object_path text PRIMARY KEY,user_id varchar,bytes bytea,created_at timestamptz DEFAULT now());
 CREATE TABLE training_quizzes(id serial PRIMARY KEY,user_id varchar,material_id integer,title varchar,difficulty varchar,question_count integer,option_count integer,model_id varchar,prompt_version varchar,questions jsonb,created_at timestamptz DEFAULT now());
 CREATE TABLE quiz_attempts(id serial PRIMARY KEY,quiz_id integer REFERENCES training_quizzes(id) ON DELETE CASCADE,user_id varchar);
-CREATE TABLE written_exams(id serial PRIMARY KEY,user_id varchar,material_id integer,title varchar,difficulty varchar,questions jsonb,model_id varchar,created_at timestamptz DEFAULT now());`);
+CREATE TABLE written_exams(id serial PRIMARY KEY,user_id varchar,organization_id integer,author_request_key uuid,material_id integer,title varchar,difficulty varchar,questions jsonb,model_id varchar,created_at timestamptz DEFAULT now());`);
 const migration = await readFile(
   "lib/db/migrations/20261021_material_reading.sql",
   "utf8",
@@ -155,6 +155,16 @@ try {
     assert.equal(exam.status, 201, JSON.stringify(exam.data));
     assert.equal(exam.data.questions.length, 7);
   }
+  await engine.exec(`
+    INSERT INTO written_exams(id,user_id,organization_id,title,difficulty,questions,model_id)
+    VALUES(1234,'a',1,'Private school exam','intermediate','[]','educator_authored');
+  `);
+  const personal = await call("a", "/written-exams", undefined, "GET");
+  assert.equal(personal.status, 200);
+  assert.ok(personal.data.length > 0);
+  assert.ok(personal.data.every((exam: any) => exam.id !== 1234 && typeof exam.materialId === "number"));
+  assert.equal((await call("a", "/written-exams/1234", undefined, "GET")).status, 404);
+  assert.equal((await call("a", "/written-exams/1234/attempts", { answers: ["Example answer"] })).status, 404);
   const image = createCanvas(600, 400);
   const context = image.getContext("2d");
   context.fillStyle = "white";

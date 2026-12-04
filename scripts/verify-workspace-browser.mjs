@@ -37,6 +37,7 @@ async function fixture(role, viewport) {
   const failures = new Set();
   let writtenReceipt = null;
   let markPublished = false;
+  let authoredExam = null;
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://fonts.googleapis.com/**", route => route.abort());
   await context.route("**/api/**", route => {
@@ -57,6 +58,21 @@ async function fixture(role, viewport) {
       markPublished = true;
       return route.fulfill({ status: 201, json: { gradeId: 17, marks: 40 } });
     }
+    if (url.pathname === "/api/organizations/501/written-exam-library" && route.request().method() === "POST") {
+      const { requestKey, ...draft } = route.request().postDataJSON();
+      assert.match(requestKey, /^[a-f0-9-]{36}$/);
+      assert.deepEqual(draft, {
+        title: "Fractions, written by the educator", difficulty: "intermediate",
+        questions: [{ type: "short_answer", prompt: "Explain how to make an equivalent fraction.", maxMarks: 5,
+          rubric: "Award marks for multiplying both numbers equally.", referenceAnswer: "Multiply both by two." }],
+      });
+      authoredExam = { id: 125, title: draft.title, schoolId: 501 };
+      return route.fulfill({ status: 201, json: authoredExam });
+    }
+    if (url.pathname === "/api/organizations/501/assignments" && route.request().method() === "POST") {
+      assert.deepEqual(route.request().postDataJSON(), { groupId: 4, examId: 125 });
+      return route.fulfill({ status: 201, json: { id: 91 } });
+    }
     if (failures.has(url.pathname)) return route.fulfill({ status: 503, json: { error: "Try again shortly." } });
     const data = {
       "/api/auth/user": { user: { id: role + "-fixture", firstName: "Synthetic", lastName: "Tester" } },
@@ -70,10 +86,17 @@ async function fixture(role, viewport) {
       "/api/learning-tools/capabilities": { quizGeneration: false, writtenExamGeneration: false, writtenMarking: false },
       "/api/portal/me": { role, summary: { milestones: 3 }, cards: [{ href: "/admissions", label: "Admissions" }] },
       "/api/organizations": [
-        { id: 501, name: "Synthetic School", role: "learner" },
+        { id: 501, name: "Synthetic School", role: role === "headmaster" ? "owner" : "learner" },
         { id: 502, name: "Second Synthetic School", role: "learner" },
         { id: 503, name: "Unrelated Staff School", role: "teacher" },
       ],
+      "/api/organizations/501/written-exam-library": { items: authoredExam ? [authoredExam] : [], next: null },
+      "/api/organizations/501/members": [],
+      "/api/organizations/501/groups": [{ id: 4, name: "Synthetic learner group" }],
+      "/api/organizations/501/dashboard": {},
+      "/api/organizations/501/submissions": [],
+      "/api/organizations/501/invitations": [],
+      "/api/organizations/501/written-submissions": { items: [], next: null },
       "/api/organizations/501/academic": { courses: [], periods: [], settings: null },
       "/api/organizations/501/academic/assessments": [],
       "/api/organizations/501/academic/my-report": { results: [], assessments: [] },
@@ -206,6 +229,23 @@ try {
   assert.deepEqual(teacher.errors, []);
   await teacher.context.close();
 
+  const manager = await fixture("headmaster", { width: 1280, height: 800 });
+  await manager.page.goto(base + "/organizations");
+  const library = manager.page.getByRole("region", { name: "School written exams" });
+  await library.getByText("Write a new exam", { exact: true }).click();
+  await library.getByLabel("Exam title").fill("Fractions, written by the educator");
+  await library.getByLabel("Question text").fill("Explain how to make an equivalent fraction.");
+  await library.getByLabel("Marking guide").fill("Award marks for multiplying both numbers equally.");
+  await library.getByLabel("Example answer").fill("Multiply both by two.");
+  await library.getByRole("button", { name: "Save exam" }).click();
+  await library.getByText(/Exam saved/).waitFor();
+  assert.equal(await library.getByRole("combobox", { name: "Written exam", exact: true }).inputValue(), "125");
+  await library.getByRole("combobox", { name: "Assignment group" }).selectOption("4");
+  await library.getByRole("button", { name: "Assign exam", exact: true }).click();
+  await library.getByText(/Exam assigned/).waitFor();
+  assert.deepEqual(manager.errors, []);
+  await manager.context.close();
+
   const parent = await fixture("parent", { width: 390, height: 844 });
   parent.failures.add("/api/guardian/children");
   await parent.page.goto(base);
@@ -216,7 +256,7 @@ try {
   await parent.page.getByText(/Progress appears here after/).waitFor();
   await parent.context.close();
 
-  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, educator grade publication, teacher actions, and guardian failure recovery.");
+  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, educator grade publication, school exam authoring and assignment, teacher actions, and guardian failure recovery.");
 } finally {
   await browser.close();
 }

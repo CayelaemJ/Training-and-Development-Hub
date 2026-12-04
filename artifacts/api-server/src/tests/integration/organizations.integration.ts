@@ -8,6 +8,8 @@ import router from "../../routes/organizations";
 import writtenWorkRouter from "../../routes/educatorWrittenWork";
 import { schoolDataReleaseMiddleware } from "../../middlewares/schoolDataRelease";
 import { engine } from "./supportTestDb";
+import authoringRouter from "../../routes/schoolWrittenExamAuthoring";
+import { verifySchoolWrittenExamAuthoring } from "./schoolWrittenExamAuthoring.integration";
 import { verifyEducatorWrittenWork } from "./educatorWrittenWork.integration";
 
 // Two schools, each with an owner; an outsider who creates their own org;
@@ -22,6 +24,7 @@ CREATE TABLE learner_group_members(group_id integer NOT NULL REFERENCES learner_
 CREATE TABLE written_exams(id serial PRIMARY KEY, user_id varchar NOT NULL, material_id integer NOT NULL, title varchar(200) NOT NULL, difficulty varchar(24) NOT NULL, questions jsonb NOT NULL, model_id varchar(100) NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE written_exam_attempts(id serial PRIMARY KEY, exam_id integer NOT NULL REFERENCES written_exams(id) ON DELETE CASCADE, user_id varchar NOT NULL REFERENCES users(id) ON DELETE CASCADE, answers jsonb NOT NULL, feedback jsonb NOT NULL, awarded_marks real NOT NULL, max_marks integer NOT NULL, percentage real NOT NULL, review_required integer NOT NULL DEFAULT 0, completed_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE exam_assignments(id serial PRIMARY KEY, organization_id integer NOT NULL REFERENCES organizations(id) ON DELETE CASCADE, group_id integer NOT NULL REFERENCES learner_groups(id) ON DELETE CASCADE, exam_id integer NOT NULL REFERENCES written_exams(id) ON DELETE CASCADE, created_by varchar NOT NULL REFERENCES users(id), due_at timestamptz, created_at timestamptz NOT NULL DEFAULT now());
+CREATE UNIQUE INDEX exam_assignments_group_exam_idx ON exam_assignments(group_id, exam_id);
 CREATE TABLE assignment_submissions(id serial PRIMARY KEY, assignment_id integer NOT NULL REFERENCES exam_assignments(id) ON DELETE CASCADE, user_id varchar NOT NULL REFERENCES users(id) ON DELETE CASCADE, attempt_id integer NOT NULL UNIQUE REFERENCES written_exam_attempts(id) ON DELETE CASCADE, submitted_at timestamptz NOT NULL DEFAULT now());
 CREATE TABLE assessor_overrides(id serial PRIMARY KEY, submission_id integer NOT NULL REFERENCES assignment_submissions(id) ON DELETE CASCADE, assessor_id varchar NOT NULL REFERENCES users(id), question_index integer NOT NULL, awarded_marks real NOT NULL, reason text NOT NULL, created_at timestamptz NOT NULL DEFAULT now());
 INSERT INTO users(id,email,first_name,last_name) VALUES
@@ -49,6 +52,9 @@ INSERT INTO written_exam_attempts(id,exam_id,user_id,answers,feedback,awarded_ma
 INSERT INTO exam_assignments(id,organization_id,group_id,exam_id,created_by) VALUES (1,1,1,1,'owner-a'),(2,2,2,2,'owner-b');
 INSERT INTO assignment_submissions(id,assignment_id,user_id,attempt_id) VALUES (1,1,'learner-a',1),(2,2,'learner-b',2);
 `);
+const authoringMigration = await readFile("lib/db/migrations/20261204_school_written_exam_authoring.sql", "utf8");
+await engine.exec(authoringMigration);
+await engine.exec(authoringMigration);
 const migration = await readFile(process.cwd() + "/lib/db/migrations/20261122_organization_invitations.sql", "utf8");
 await engine.exec(migration);
 await engine.exec("CREATE TABLE institution_setup(organization_id integer PRIMARY KEY, country_code varchar, status varchar)");
@@ -74,11 +80,11 @@ app.use((req, _res, next) => {
   next();
 });
 app.use("/api", (req, res, next) => {
-  if (/\/written-(?:work|submissions)(?:\/|$)/.test(req.path)) {
+  if (/\/written-(?:work|submissions|exam-library)(?:\/|$)/.test(req.path)) {
     void schoolDataReleaseMiddleware(req, res, next);
   } else next();
 });
-app.use("/api", router, writtenWorkRouter);
+app.use("/api", router, writtenWorkRouter, authoringRouter);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>(r => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
@@ -230,6 +236,7 @@ try {
     assert.deepEqual((await call("outsider", "/my-assignment-results")).data, []);
   });
   await verifyEducatorWrittenWork(call, engine, check);
+  await verifySchoolWrittenExamAuthoring(call, engine, check);
 } finally {
   server.close();
   await engine.close();

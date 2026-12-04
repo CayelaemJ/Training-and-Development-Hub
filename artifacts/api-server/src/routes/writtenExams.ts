@@ -1,6 +1,6 @@
 import { ProviderQuotaError } from "../lib/providerQuota";
 import { Router, type IRouter, type Request, type Response } from "express";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { z } from "zod/v4";
 import { AiUnavailableError, completeAIJson, hasAiProvider } from "../lib/aiCompletion";
 import { AiCreditsExhaustedError, sendCreditsExhausted, withAiCredits } from "../lib/aiCredits";
@@ -94,7 +94,7 @@ function excerptGrounded(text: string, excerpt: string): boolean {
 router.get("/written-exams", async (req, res) => {
   if (!authenticated(req, res)) return;
   const exams = await db.select().from(writtenExamsTable)
-    .where(eq(writtenExamsTable.userId, req.user!.id)).orderBy(desc(writtenExamsTable.createdAt));
+    .where(and(eq(writtenExamsTable.userId, req.user!.id), isNull(writtenExamsTable.organizationId))).orderBy(desc(writtenExamsTable.createdAt));
   res.json(exams.map(examView));
 });
 router.post("/materials/:id/written-exams", async (req, res) => {
@@ -171,7 +171,7 @@ router.get("/assignments/:assignmentId/exam", async(req,res)=>{
  if(!id.success){res.sendStatus(400);return;}
  const [link]=await db.select().from(examAssignmentsTable).where(eq(examAssignmentsTable.id,id.data)).limit(1);
  if(!link || !await assigned(link.id,req.user!.id,link.examId)){res.sendStatus(404);return;}
- const [exam]=await db.select().from(writtenExamsTable).where(eq(writtenExamsTable.id,link.examId)).limit(1);
+ const [exam]=await db.select().from(writtenExamsTable).where(and(eq(writtenExamsTable.id,link.examId),isNull(writtenExamsTable.organizationId))).limit(1);
  if(!exam){res.sendStatus(404);return;}
  res.json(examView(exam));
 });
@@ -180,7 +180,7 @@ router.get("/written-exams/:id", async (req, res) => {
   const id = z.coerce.number().int().positive().safeParse(req.params.id);
   if (!id.success) { res.status(400).json({ error: "Invalid ID" }); return; }
   const [exam] = await db.select().from(writtenExamsTable)
-    .where(and(eq(writtenExamsTable.id, id.data), eq(writtenExamsTable.userId, req.user!.id))).limit(1);
+    .where(and(eq(writtenExamsTable.id, id.data), eq(writtenExamsTable.userId, req.user!.id), isNull(writtenExamsTable.organizationId))).limit(1);
   if (!exam) { res.status(404).json({ error: "Exam not found" }); return; }
   res.json(examView(exam));
 });
@@ -190,7 +190,7 @@ router.post("/written-exams/:id/attempts", async (req, res) => {
   const input = answerInput.safeParse(req.body);
   if (!id.success || !input.success) { res.status(400).json({ error: "Invalid answers" }); return; }
   const [exam] = await db.select().from(writtenExamsTable)
-    .where(eq(writtenExamsTable.id, id.data)).limit(1);
+    .where(and(eq(writtenExamsTable.id, id.data), isNull(writtenExamsTable.organizationId))).limit(1);
   if (!exam) { res.status(404).json({ error: "Exam not found" }); return; }
   const assignment = input.data.assignmentId ? await assigned(input.data.assignmentId,req.user!.id,exam.id) : null;
   if (exam.userId !== req.user!.id && !assignment) { res.status(403).json({error:"Exam not assigned to this learner"}); return; }
