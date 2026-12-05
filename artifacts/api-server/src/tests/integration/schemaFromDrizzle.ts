@@ -9,13 +9,8 @@ import { engine } from "./supportTestDb";
 export async function createSchemaFromDrizzle(): Promise<number> {
   const kit = createRequire(process.cwd() + "/lib/db/package.json")("drizzle-kit/api");
   const statements: string[] = await kit.generateMigration(kit.generateDrizzleJson({}), kit.generateDrizzleJson(schema as Record<string, unknown>));
-  // drizzle-kit emits foreign keys before indexes, but a composite foreign key
-  // (e.g. ml_eval -> ml_model_versions(id, organization_id)) needs its unique
-  // index to exist first. Apply tables, then indexes, then foreign keys.
-  const isForeignKey = (s: string) => /FOREIGN KEY/i.test(s);
-  const isIndex = (s: string) => /^\s*CREATE\s+(UNIQUE\s+)?INDEX/i.test(s);
-  const ordered = [...statements.filter(s => !isForeignKey(s) && !isIndex(s)), ...statements.filter(isIndex), ...statements.filter(isForeignKey)];
-  for (const statement of ordered) await engine.exec(statement);
+  // Use the same order as a fresh Drizzle export, including its foreign keys.
+  for (const statement of statements) await engine.exec(statement);
   return statements.length;
 }
 
