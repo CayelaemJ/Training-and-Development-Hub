@@ -24,6 +24,26 @@ export type AssessmentResult = {
 };
 
 const round = (value: number) => Math.round(value * 10) / 10;
+const evidenceFingerprint = (evidence: SupportEvidence) =>
+  createHash("sha256").update(JSON.stringify(evidence)).digest("hex");
+
+export function matchesEvidence(
+  signal: { evidence: SupportEvidence; fingerprint: string },
+  savedFingerprint: string,
+) {
+  if (signal.fingerprint === savedFingerprint) return true;
+  // PostgreSQL JSONB reorders object properties. Historical fingerprints
+  // include the rule order found at scan time, so accept either ordering of
+  // the same two values while holding every mark and evidence field fixed.
+  const { lowMarkPercent, declinePoints } = signal.evidence.rules;
+  return [
+    { lowMarkPercent, declinePoints },
+    { declinePoints, lowMarkPercent },
+  ].some(
+    (rules) =>
+      evidenceFingerprint({ ...signal.evidence, rules }) === savedFingerprint,
+  );
+}
 
 export function assessmentSignals(
   rows: AssessmentResult[],
@@ -82,15 +102,12 @@ export function assessmentSignals(
         percentage: round(percentages[index]),
       })),
     };
-    const fingerprint = createHash("sha256")
-      .update(JSON.stringify(evidence))
-      .digest("hex");
     return [
       {
         learnerId: recent[0].learnerId,
         category: recent[0].category,
         evidence,
-        fingerprint,
+        fingerprint: evidenceFingerprint(evidence),
       },
     ];
   });

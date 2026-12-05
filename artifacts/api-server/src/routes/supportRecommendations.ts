@@ -11,7 +11,7 @@ import {
   supportRecommendationsTable as recommendations,
   usersTable as users,
 } from "@workspace/db";
-import { assessmentSignals } from "../lib/earlySupportSignals";
+import { assessmentSignals, matchesEvidence } from "../lib/earlySupportSignals";
 import {
   courseLearners,
   recentResults,
@@ -292,8 +292,9 @@ export function supportRecommendationsRouter(
             grades,
             row.evidence.rules,
           ).some(
-            ({ category, fingerprint }) =>
-              category === row.category && fingerprint === row.fingerprint,
+            (signal) =>
+              signal.category === row.category &&
+              matchesEvidence(signal, row.fingerprint),
           );
           if (!stillSupported)
             return {

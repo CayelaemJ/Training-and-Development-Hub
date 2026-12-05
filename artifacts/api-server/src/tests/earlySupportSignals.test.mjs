@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import {
   assessmentSignals,
   defaultSupportRules,
+  matchesEvidence,
 } from "../lib/earlySupportSignals.ts";
 
 const dates = [1, 2, 3, 4].map((day) => new Date(Date.UTC(2026, 0, day)));
@@ -107,4 +108,19 @@ test("correcting a published mark changes the fingerprint", () => {
   records[0].marks = 32;
   const [after] = assessmentSignals(records, defaultSupportRules);
   assert.notEqual(before.fingerprint, after.fingerprint);
+});
+
+test("JSONB rule order does not invalidate unchanged evidence during review", () => {
+  const records = results([28, 31, 35]);
+  const storedRules = { declinePoints: 15, lowMarkPercent: 50 };
+  const [original] = assessmentSignals(records, defaultSupportRules);
+  const [reordered] = assessmentSignals(records, storedRules);
+  assert.notEqual(original.fingerprint, reordered.fingerprint);
+  assert.equal(matchesEvidence(reordered, original.fingerprint), true);
+  assert.equal(matchesEvidence(original, reordered.fingerprint), true);
+  const [adjustedRules] = assessmentSignals(records, { ...storedRules, declinePoints: 16 });
+  assert.equal(matchesEvidence(adjustedRules, original.fingerprint), false);
+  records[0].marks += 1;
+  const [corrected] = assessmentSignals(records, storedRules);
+  assert.equal(matchesEvidence(corrected, original.fingerprint), false);
 });
