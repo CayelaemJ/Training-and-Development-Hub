@@ -2,6 +2,8 @@
 
 This branch is a candidate for synthetic weekend testing. Production release approval remains open. Use the [completion matrix](COMPLETION_MATRIX.md) to see which parts of the original scope remain incomplete, and the [runbook](DEPLOYMENT_RUNBOOK.md) to rehearse an isolated release.
 
+See [SOC 2 readiness](SOC2_READINESS.md) for proposed examination scope, engineering evidence and operating controls pending independent review.
+
 ## Implemented on the sprint branch
 
 - Current school membership and assignments govern safeguarding access. Staff and learner class messages are screened. A held staff message requires independent release. Reporting and safeguarding case creation persist together. Private photo access tracks approved image revisions and current guardian-school verification.

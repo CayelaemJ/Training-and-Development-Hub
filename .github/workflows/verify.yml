@@ -22,6 +22,8 @@ jobs:
       - run: node --test artifacts/api-server/src/tests/*.test.mjs cloudflare/full-stack/gate.test.mjs
       - name: Deterministic RAG evaluator unit tests
         run: node --test artifacts/api-server/src/lib/ragEvaluation.test.mjs
+      - name: Release evidence unit tests
+        run: node scripts/release-evidence.test.mjs
       - run: node scripts/test-learner-support.mjs
       - run: node scripts/test-uploads.mjs
       - run: node scripts/test-passport.mjs
@@ -56,3 +58,21 @@ jobs:
           node scripts/run-learner-success-browser.mjs --pwa
           node scripts/run-learner-success-browser.mjs --admissions
           node scripts/run-learner-success-browser.mjs --workspace
+      - name: Record tested source and build checksums
+        run: node scripts/release-evidence.mjs > "${RUNNER_TEMP}/cabo-release-evidence.json"
+      - name: Store release evidence
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cabo-release-evidence
+          path: ${{ runner.temp }}/cabo-release-evidence.json
+          if-no-files-found: error
+          retention-days: 30
+      - name: Store verified web and API candidate
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: cabo-web-api-candidate
+          path: |
+            artifacts/api-server/dist/
+            artifacts/training-platform/dist/public/
+          if-no-files-found: error
+          retention-days: 7
