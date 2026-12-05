@@ -28,8 +28,14 @@ const assignment = {
   dueAt: "2026-12-11T12:00:00Z",
   instructions: "Draw a number line and explain your answer.",
 };
+const familyMessage = "Ask your child to draw two ways to show one half.";
+const supportTicket = {
+  id: 44, organizationId: 501, courseId: 4, status: "in_progress", concept: "Fractions practice",
+  question: "Your teacher assigned extra practice.", attempted: "", version: 1, assignedTo: "headmaster-fixture",
+  reviewAt: null, outcome: null, feedback: null, createdAt: "2026-12-04T12:00:00Z", updatedAt: "2026-12-04T12:00:00Z",
+};
 
-async function fixture(role, viewport) {
+async function fixture(role, viewport, { withFamily = false } = {}) {
   const context = await browser.newContext({ viewport, serviceWorkers: "block", reducedMotion: "reduce" });
   const page = await context.newPage();
   const errors = [];
@@ -39,6 +45,7 @@ async function fixture(role, viewport) {
   let markPublished = false;
   let authoredExam = null;
   let dailySupportEnabled = false;
+  let familyUpdate = null;
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://fonts.googleapis.com/**", route => route.abort());
   await context.route("**/api/**", route => {
@@ -81,12 +88,36 @@ async function fixture(role, viewport) {
       dailySupportEnabled = input.enabled;
       return route.fulfill({ status: 204 });
     }
+    if (url.pathname === "/api/organizations/501/support/44/family-update" && route.request().method() === "POST") {
+      const input = route.request().postDataJSON();
+      if (input.action === "publish") {
+        assert.match(input.requestKey, /^[a-f0-9-]{36}$/);
+        assert.equal(input.message, familyMessage);
+        familyUpdate = { message: familyMessage, publishedAt: "2026-12-04T12:00:00Z" };
+      } else {
+        assert.deepEqual(input, { action: "withdraw" });
+        familyUpdate = null;
+      }
+      return route.fulfill({ status: 204 });
+    }
     if (failures.has(url.pathname)) return route.fulfill({ status: 503, json: { error: "Try again shortly." } });
     const data = {
       "/api/auth/user": { user: { id: role + "-fixture", firstName: "Synthetic", lastName: "Tester" } },
       "/api/me/profile": {},
       "/api/organization-invitations": [],
       "/api/guardian/children": [],
+      "/api/guardian/verified-children": withFamily
+        ? [{ learnerId: "synthetic-child", learnerName: "Synthetic Child", organizationId: 501,
+          organization: "Synthetic School", grade: "7", academicYear: 2026 }] : [],
+      "/api/guardian/progress/synthetic-child": {
+        learnerName: "Synthetic Child", organization: "Synthetic School", grade: "7", year: 2026,
+        familyUpdates: withFamily ? [{ id: 1, message: familyMessage, publishedAt: "2026-12-04T12:00:00Z" }] : [],
+        overall: { current: null, previous: null, change: null, trend: "not_enough_data", terms: [] },
+        attendance: { recordedDays: 0, rate: null, recentRate: null }, subjects: [], recentResults: [],
+        outlook: { status: "not_enough_data", reasons: [] }, highlights: { strongest: [], mostImproved: [], focusAreas: [] },
+        method: { minCohortForComparison: 5, thresholds: { trendStep: 5, subjectSupportBelow: 50, attendanceSupportBelow: 75 },
+          notAPrediction: "Class trends describe published results." },
+      },
       "/api/materials": [],
       "/api/written-exams": [],
       "/api/my-assignments": [],
@@ -106,7 +137,10 @@ async function fixture(role, viewport) {
       "/api/organizations/501/invitations": [],
       "/api/organizations/501/support/options": { role: role === "headmaster" ? "owner" : "learner",
         dailySupportChecksAvailable: role === "headmaster", courses: [{ id: 4, name: "Mathematics", level: "7" }] },
-      "/api/organizations/501/support": { items: [], nextCursor: null },
+      "/api/organizations/501/support": { items: role === "headmaster" ? [supportTicket] : [], nextCursor: null },
+      "/api/organizations/501/support/44": { ticket: supportTicket, staff: true, owner: false, canShareFamilyUpdate: true,
+        origin: "educator_plan", publishedResults: [], educators: [], history: [] },
+      "/api/organizations/501/support/44/family-update": { current: familyUpdate },
       "/api/organizations/501/support/recommendations/alert": { pending: { courseId: 4, academicYear: 2026 } },
       "/api/organizations/501/support/recommendations/schedule": { available: true, canManage: role === "headmaster",
         enabled: dailySupportEnabled, calendarActive: dailySupportEnabled, clearanceReady: dailySupportEnabled, lastCompletedAt: null, retrying: false },
@@ -272,11 +306,19 @@ try {
   await dailyChecks.getByText("Daily checks are on.").waitFor();
   await dailyChecks.getByRole("button", { name: "Turn off daily checks" }).click();
   await dailyChecks.getByText("Daily checks are off.").waitFor();
+  await manager.page.getByRole("button", { name: "Success Loop", exact: true }).click();
+  await manager.page.getByRole("button", { name: /Fractions practice/ }).click();
+  const familyEditor = manager.page.getByRole("region", { name: "Family update", exact: true });
+  await familyEditor.getByLabel("Message for verified guardians").fill(familyMessage);
+  await familyEditor.getByRole("button", { name: "Share family update" }).click();
+  await familyEditor.getByText(familyMessage, { exact: true }).waitFor();
+  await familyEditor.getByRole("button", { name: "Withdraw family update" }).click();
+  await familyEditor.getByText("Family update withdrawn.").waitFor();
   assert.deepEqual(manager.errors, []);
   await manager.context.close();
 
   const parent = await fixture("parent", { width: 390, height: 844 });
-  parent.failures.add("/api/guardian/children");
+  parent.failures.add("/api/guardian/verified-children");
   await parent.page.goto(base);
   await parent.page.getByRole("heading", { name: "Parent and guardian space" }).waitFor();
   await parent.page.getByRole("alert").getByText("Progress is unavailable right now.").waitFor();
@@ -285,7 +327,14 @@ try {
   await parent.page.getByText(/Progress appears here after/).waitFor();
   await parent.context.close();
 
-  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, educator grade publication, school exam authoring and assignment, early support alert and daily check controls, teacher actions, and guardian failure recovery.");
+  const verifiedGuardian = await fixture("parent", { width: 390, height: 844 }, { withFamily: true });
+  await verifiedGuardian.page.goto(base);
+  const schoolUpdates = verifiedGuardian.page.getByRole("region", { name: "Support updates from school" });
+  await schoolUpdates.getByText(familyMessage, { exact: true }).waitFor();
+  assert.deepEqual(verifiedGuardian.errors, []);
+  await verifiedGuardian.context.close();
+
+  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, educator grade publication, school exam authoring and assignment, early support alert and daily check controls, approved family update publication and withdrawal, and guardian display and recovery.");
 } finally {
   await browser.close();
 }

@@ -16,6 +16,8 @@ import {
 } from "@workspace/db";
 import { canReadChildReport } from "../lib/guardianPolicy";
 import { childProgress } from "../lib/guardianProgressPolicy";
+import { familyUpdatesForGuardian, familyUpdatesEnabled } from "../lib/familySupportUpdates";
+import { schoolDataClearance } from "../lib/schoolDataClearance";
 
 const router: IRouter = Router();
 const positive = z.coerce.number().int().positive();
@@ -47,13 +49,14 @@ async function verifiedChildAccess(guardianId: string, learnerId: string, organi
   return canReadChildReport("verified", decision === "verified", !!enrolment) ? enrolment! : null;
 }
 
-// Children this guardian may currently see. Replaces typing a child account id.
-router.get("/guardian/children", async (req, res) => {
+// The strict discovery path applies clearance per verified school before looking up a child's name.
+async function discoverChildren(req: Request, res: Response, enforceCountry: boolean) {
   const guardianId = signedIn(req, res); if (!guardianId) return;
   res.setHeader("Cache-Control", "private, no-store");
   const relationships = await db.select({ id: guardianRelationshipsTable.id, learnerId: guardianRelationshipsTable.learnerId }).from(guardianRelationshipsTable)
     .where(and(eq(guardianRelationshipsTable.guardianId, guardianId), eq(guardianRelationshipsTable.status, "verified"))).limit(MAX_CHILD_LINKS);
   const children: { learnerId: string; learnerName: string; organizationId: number; organization: string; grade: string; academicYear: number }[] = [];
+  const clearances = new Map<number, boolean>();
   for (const relationship of relationships) {
     const enrolments = await db.select({ organizationId: verifiedEnrollmentsTable.organizationId, stage: verifiedEnrollmentsTable.stage, academicYear: verifiedEnrollmentsTable.academicYear, organization: organizationsTable.name })
       .from(verifiedEnrollmentsTable).innerJoin(organizationsTable, eq(organizationsTable.id, verifiedEnrollmentsTable.organizationId))
@@ -64,6 +67,12 @@ router.get("/guardian/children", async (req, res) => {
       if (seen.has(e.organizationId)) continue;
       seen.add(e.organizationId);
       if (await latestDecision(relationship.id, e.organizationId) !== "verified") continue;
+      if (enforceCountry) {
+        if (!clearances.has(e.organizationId)) {
+          clearances.set(e.organizationId, (await schoolDataClearance(db, e.organizationId)).allowed);
+        }
+        if (!clearances.get(e.organizationId)) continue;
+      }
       const [person] = await db.select({ firstName: usersTable.firstName, lastName: usersTable.lastName }).from(usersTable).where(eq(usersTable.id, relationship.learnerId)).limit(1);
       children.push({
         learnerId: relationship.learnerId,
@@ -73,7 +82,11 @@ router.get("/guardian/children", async (req, res) => {
     }
   }
   res.json(children);
-});
+}
+router.get("/guardian/children", (req, res) => discoverChildren(req, res, false));
+router.get("/guardian/verified-children", (req, res) => discoverChildren(
+  req, res, process.env.CABO_COUNTRY_PILOT_ENFORCEMENT === "true",
+));
 
 router.get("/guardian/progress/:learnerId", async (req, res) => {
   const guardianId = signedIn(req, res); if (!guardianId) return;
@@ -128,6 +141,7 @@ router.get("/guardian/progress/:learnerId", async (req, res) => {
     learnerName: [person?.firstName, person?.lastName].filter(Boolean).join(" ") || "Your child",
     organizationId: org.data, organization: school?.name ?? "", grade: enrolment.stage, year: year.data,
     visibility: "verified_guardian", official: false,
+    ...(familyUpdatesEnabled() ? { familyUpdates: await familyUpdatesForGuardian(guardianId, org.data, learnerId.data, year.data) } : {}),
     ...childProgress({ periods, childMarks, cohortMarks, childId: learnerId.data, attendance, recentResults }),
   });
 });

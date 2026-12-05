@@ -40,7 +40,7 @@ export type SchoolOption = { id: number; name: string; role: string };
 export async function mySchools(): Promise<SchoolOption[]> {
   const [orgs, children] = await Promise.all([
     api<{ id: number; name: string; role: string }[]>("/organizations").catch(() => []),
-    api<{ organizationId: number; organization: string }[]>("/guardian/children").catch(() => []),
+    api<{ organizationId: number; organization: string }[]>("/guardian/verified-children").catch(() => []),
   ]);
   const out = new Map<number, SchoolOption>();
   for (const o of orgs) out.set(o.id, { id: o.id, name: o.name, role: o.role });

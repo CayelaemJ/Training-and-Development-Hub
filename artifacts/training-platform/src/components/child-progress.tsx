@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-// Child progress for verified guardians. Data: GET /api/guardian/children and
+// Child progress for verified guardians. Data: GET /api/guardian/verified-children and
 // GET /api/guardian/progress/:learnerId. Every number here is computed on the
 // server from PUBLISHED marks; class comparisons are aggregate-only.
 
@@ -25,6 +25,7 @@ type Progress = {
   highlights: { strongest: string[]; mostImproved: { subject: string; change: number | null }[]; focusAreas: { subject: string; status: Outlook; reason: string }[] };
   attendance: { recordedDays: number; rate: number | null; recentRate: number | null; earlierRate: number | null; trend: Trend };
   recentResults: { subject: string; assessment: string; percentage: number; publishedAt: string }[];
+  familyUpdates?: { id: number; message: string; publishedAt: string }[];
   method: { minCohortForComparison: number; thresholds: { subjectSupportBelow: number; attendanceSupportBelow: number; trendStep: number }; notAPrediction: string };
 };
 
@@ -55,7 +56,7 @@ export function ChildProgress({ onSelect }: { onSelect?: (child: Child) => void 
   const [yearOverride, setYearOverride] = useState<number | null>(null);
   const relationships = useQuery({
     queryKey: ["guardian-children"],
-    queryFn: ({ signal }) => get<Child[]>("/guardian/children", signal),
+    queryFn: ({ signal }) => get<Child[]>("/guardian/verified-children", signal),
     retry: false,
   });
   const children = relationships.data ?? [];
@@ -124,6 +125,20 @@ export function ChildProgress({ onSelect }: { onSelect?: (child: Child) => void 
             <p className="text-lg font-semibold">{outlookCopy[data.outlook.status].label}</p>
             {data.outlook.reasons.length > 0 && <p className="text-sm">Because {data.outlook.reasons.join(" and ")}.</p>}
           </div>
+
+          {Boolean(data.familyUpdates?.length) && (
+            <section className="space-y-2 rounded-lg border p-4" aria-labelledby="guardian-support-updates">
+              <h3 id="guardian-support-updates" className="font-semibold">Support updates from school</h3>
+              {data.familyUpdates?.map(update => (
+                <article key={update.id} className="space-y-1 border-b py-2 last:border-b-0">
+                  <time className="text-sm text-muted-foreground" dateTime={update.publishedAt}>
+                    {new Date(update.publishedAt).toLocaleDateString()}
+                  </time>
+                  <p className="whitespace-pre-wrap break-words">{update.message}</p>
+                </article>
+              ))}
+            </section>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Summary">
             <div className="rounded-lg border p-4"><p className="text-xs uppercase text-muted-foreground">Overall average</p><p className="text-3xl tabular-nums">{pct(data.overall.current)}</p><p className="text-sm"><TrendText trend={data.overall.trend} change={data.overall.change} /></p></div>

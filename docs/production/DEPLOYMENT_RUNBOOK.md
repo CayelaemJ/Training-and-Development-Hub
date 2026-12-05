@@ -18,6 +18,10 @@ Apply `20261205_scheduled_support_scans` before enabling `CABO_SCHEDULED_SUPPORT
 
 Disable `CABO_SCHEDULED_SUPPORT_SCANS_ENABLED` to stop the worker on all replicas during rollback. Keep school clearance enforcement active for recommendation reads and preserve the schedule and recommendation rows. School managers can turn off individual schedules while clearance is paused. Manual scans and educator review use the existing Learner Success workflow.
 
+## Family updates
+
+Apply `20261205_family_support_updates` before enabling `CABO_GUARDIAN_SUPPORT_NOTICES_ENABLED=true` together with the existing learner support and country enforcement switches. The institution must authorise this specific guardian disclosure before live rollout. Use Learner Success to share a purpose-written message for a reviewed plan. Verified recipients open their child's progress on the web. When rolling back, disable the family update switch and preserve the stored audit and recipient rows. Keep a report API version that filters private support from historical guardian views.
+
 ## Rollback
 
 Disable the relevant feature or block candidate routing first. Restore the prior verified build using the approved host’s rollback action and recheck liveness and readiness. The additive tables retain submitted privacy and educational-review records. Leave their data in place and evaluate service compatibility before changing the schema. A full snapshot restore can lose newer records and requires explicit approval, incident ownership and a tested recovery plan.

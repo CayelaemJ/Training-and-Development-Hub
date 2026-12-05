@@ -15,6 +15,7 @@ export * from './managementHierarchy';
 export * from './platformAudit';
 
 export * from './courseStaff';
+export * from './familySupportUpdates';
 
 export * from './schoolOperations';
 export * from './talentPassport';

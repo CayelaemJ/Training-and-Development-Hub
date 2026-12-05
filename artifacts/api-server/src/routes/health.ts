@@ -5,6 +5,7 @@ import { checkRedisReadiness } from "../lib/redisReadiness";
 import { completeAIJson, hasAiProvider } from "../lib/aiCompletion";
 import { createAiHealthCheck } from "../lib/aiHealth";
 import { scheduledSupportEnabled } from "../lib/scheduledSupportScans";
+import { familyUpdatesEnabled } from "../lib/familySupportUpdates";
 
 const router: IRouter = Router();
 
@@ -44,6 +45,7 @@ router.get("/readyz", async (_req, res) => {
       tables.push("learner_support_tickets", "education_framework_versions", "support_recommendations");
     }
     if (scheduledSupportEnabled()) tables.push("support_scan_schedules", "support_scan_schedules_due_idx", "institution_data_clearances");
+    if (familyUpdatesEnabled()) tables.push("family_support_updates", "family_support_recipients", "family_support_update_active_unique", "institution_data_clearances");
     if (process.env.CABO_PRIVACY_REQUESTS_ENABLED === "true") tables.push("privacy_requests");
     if (process.env.CABO_CURRICULUM_KNOWLEDGE_ENABLED === "true") {
       tables.push("curriculum_knowledge_documents", "curriculum_knowledge_chunks");

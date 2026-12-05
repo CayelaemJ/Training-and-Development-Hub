@@ -14,6 +14,10 @@ import institutionRecordsRouter from "../../routes/institutionRecords";
 import { engine } from "./supportTestDb";
 import { createSchemaFromDrizzle, syncSequences } from "./schemaFromDrizzle";
 import { contentDigest } from "../../lib/reportCryptography";
+import { schoolDataReleaseMiddleware } from "../../middlewares/schoolDataRelease";
+import learnerSupportRouter from "../../routes/learnerSupport";
+import guardianProgressRouter from "../../routes/guardianProgress";
+import { verifyFamilySupportUpdates } from "./familySupportUpdates.integration";
 
 const statementCount = await createSchemaFromDrizzle();
 console.log(`# schema: ${statementCount} statements generated from lib/db/src/schema`);
@@ -68,7 +72,11 @@ app.use((req, _res, next) => {
   req.isAuthenticated = (() => !!req.user) as any;
   next();
 });
-app.use("/api", academicRouter, academicWrittenGradesRouter, reportCardsRouter, reportIssuanceRouter, institutionRecordsRouter);
+app.use("/api", (req, res, next) => {
+  if (process.env.CABO_COUNTRY_PILOT_ENFORCEMENT === "true") return schoolDataReleaseMiddleware(req, res, next);
+  return next();
+});
+app.use("/api", academicRouter, academicWrittenGradesRouter, reportCardsRouter, reportIssuanceRouter, institutionRecordsRouter, learnerSupportRouter, guardianProgressRouter);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>(r => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
@@ -357,6 +365,7 @@ try {
     assert.equal((await call("teacher-1", publishWrittenGrade(2), { body: { ...approval, expectedMarks: 35 } })).status, 409);
     assert.equal(await gradeOf(40, "learner-1b"), 19);
   });
+  await verifyFamilySupportUpdates(engine, call, check);
 } finally {
   server.close();
   await engine.close();

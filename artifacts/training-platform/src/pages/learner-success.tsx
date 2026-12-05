@@ -7,6 +7,7 @@ import {
 } from "@tanstack/react-query";
 import { CurriculumReadingPanel } from "@/components/curriculum-reading-panel";
 import { EarlySupportPanel } from "@/components/early-support-panel";
+import { FamilySupportUpdate } from "@/components/family-support-update";
 // member:false = listed only through a platform administrator's audited view.
 type Org = { id: number; name: string; role: string; member?: boolean };
 type Outcome = { baseline: number; followup: number; improvementPp: number };
@@ -43,6 +44,7 @@ type Detail = {
   ticket: Ticket;
   staff: boolean;
   owner: boolean;
+  canShareFamilyUpdate?: boolean;
   history: {
     id: number;
     kind: string;
@@ -581,6 +583,7 @@ export default function LearnerSuccessPage() {
                       </li>
                     ))}
                   </ol>
+                  {detail.data?.canShareFamilyUpdate && <FamilySupportUpdate key={`${org}:${t.id}`} org={org} ticket={t.id} />}
                   <button
                     className={button}
                     disabled={guidance.isPending}
