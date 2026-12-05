@@ -38,6 +38,7 @@ async function fixture(role, viewport) {
   let writtenReceipt = null;
   let markPublished = false;
   let authoredExam = null;
+  let dailySupportEnabled = false;
   page.on("pageerror", (error) => errors.push(error.message));
   await context.route("https://fonts.googleapis.com/**", route => route.abort());
   await context.route("**/api/**", route => {
@@ -73,6 +74,13 @@ async function fixture(role, viewport) {
       assert.deepEqual(route.request().postDataJSON(), { groupId: 4, examId: 125 });
       return route.fulfill({ status: 201, json: { id: 91 } });
     }
+    if (url.pathname === "/api/organizations/501/support/recommendations/schedule" && route.request().method() === "POST") {
+      if (failures.has("daily-support")) return route.fulfill({ status: 409, json: { error: "School data clearance is pending." } });
+      const input = route.request().postDataJSON();
+      assert.deepEqual(input, { courseId: 4, academicYear: 2026, enabled: !dailySupportEnabled });
+      dailySupportEnabled = input.enabled;
+      return route.fulfill({ status: 204 });
+    }
     if (failures.has(url.pathname)) return route.fulfill({ status: 503, json: { error: "Try again shortly." } });
     const data = {
       "/api/auth/user": { user: { id: role + "-fixture", firstName: "Synthetic", lastName: "Tester" } },
@@ -96,6 +104,13 @@ async function fixture(role, viewport) {
       "/api/organizations/501/dashboard": {},
       "/api/organizations/501/submissions": [],
       "/api/organizations/501/invitations": [],
+      "/api/organizations/501/support/options": { role: role === "headmaster" ? "owner" : "learner",
+        dailySupportChecksAvailable: role === "headmaster", courses: [{ id: 4, name: "Mathematics", level: "7" }] },
+      "/api/organizations/501/support": { items: [], nextCursor: null },
+      "/api/organizations/501/support/recommendations/alert": { pending: { courseId: 4, academicYear: 2026 } },
+      "/api/organizations/501/support/recommendations/schedule": { available: true, canManage: role === "headmaster",
+        enabled: dailySupportEnabled, calendarActive: dailySupportEnabled, clearanceReady: dailySupportEnabled, lastCompletedAt: null, retrying: false },
+      "/api/organizations/501/support/recommendations": { items: [], nextCursor: null },
       "/api/organizations/501/written-submissions": { items: [], next: null },
       "/api/organizations/501/academic": { courses: [], periods: [], settings: null },
       "/api/organizations/501/academic/assessments": [],
@@ -243,6 +258,20 @@ try {
   await library.getByRole("combobox", { name: "Assignment group" }).selectOption("4");
   await library.getByRole("button", { name: "Assign exam", exact: true }).click();
   await library.getByText(/Exam assigned/).waitFor();
+  await manager.page.goto(base + "/learner-success");
+  await manager.page.getByRole("button", { name: "Open recommendations that need review" }).click();
+  await manager.page.waitForFunction(() => document.activeElement?.id === "early-support-title");
+  assert.equal(await manager.page.getByRole("combobox", { name: "Class", exact: true }).inputValue(), "4");
+  assert.equal(await manager.page.getByLabel("Academic year").inputValue(), "2026");
+  const dailyChecks = manager.page.getByRole("region", { name: "Daily checks" });
+  manager.failures.add("daily-support");
+  await dailyChecks.getByRole("button", { name: "Turn on daily checks" }).click();
+  await dailyChecks.getByRole("alert").getByText("School data clearance is pending.").waitFor();
+  manager.failures.delete("daily-support");
+  await dailyChecks.getByRole("button", { name: "Turn on daily checks" }).click();
+  await dailyChecks.getByText("Daily checks are on.").waitFor();
+  await dailyChecks.getByRole("button", { name: "Turn off daily checks" }).click();
+  await dailyChecks.getByText("Daily checks are off.").waitFor();
   assert.deepEqual(manager.errors, []);
   await manager.context.close();
 
@@ -256,7 +285,7 @@ try {
   await parent.page.getByText(/Progress appears here after/).waitFor();
   await parent.context.close();
 
-  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, educator grade publication, school exam authoring and assignment, teacher actions, and guardian failure recovery.");
+  console.log("PASS: learner actions, role fetch deduplication, simple view, mobile Escape and focus, offline status, homework failure recovery and pagination, school scoping in the selector, quick-jump keyboard behaviour, 320 px layout, scoped axe, manual written submission failure recovery and pending receipt, educator grade publication, school exam authoring and assignment, early support alert and daily check controls, teacher actions, and guardian failure recovery.");
 } finally {
   await browser.close();
 }

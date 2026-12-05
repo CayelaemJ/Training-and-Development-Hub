@@ -29,6 +29,7 @@ import {
   type SupportStatus,
 } from "../lib/supportPolicy";
 import { supportRecommendationsRouter } from "./supportRecommendations";
+import { scheduledSupportEnabled } from "../lib/scheduledSupportScans";
 const router: IRouter = Router();
 const positive = z.coerce.number().int().positive();
 async function role(org: number, user: string) {
@@ -153,6 +154,7 @@ router.get("/organizations/:orgId/support/options", async (req, res) => {
     );
   res.json({
     role: r,
+    dailySupportChecksAvailable: scheduledSupportEnabled() && ["owner", "admin", "teacher", "assessor"].includes(r),
     courses: allowed.filter(
       (c) =>
         ["owner", "admin"].includes(r) ||

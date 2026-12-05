@@ -1,9 +1,7 @@
 import type { Request, Response, NextFunction } from "express";
-import { eq } from "drizzle-orm";
-import { db, institutionSetupTable, institutionDataClearancesTable } from "@workspace/db";
-import {
-  assessSchoolDataRelease, identifyCountryScopedSchoolRoute
-} from "../lib/schoolDataReleasePolicy";
+import { db } from "@workspace/db";
+import { identifyCountryScopedSchoolRoute } from "../lib/schoolDataReleasePolicy";
+import { schoolDataClearance } from "../lib/schoolDataClearance";
 
 /**
  * Country data release requires a school-specific approval in PostgreSQL.
@@ -29,23 +27,7 @@ export async function schoolDataReleaseMiddleware(req: Request, res: Response, n
     res.status(409).json({error:"Country-specific learner record scoping is not yet enabled for this feature"}); return;
   }
   try {
-    const [record] = await db.select({
-      countryCode: institutionSetupTable.countryCode,
-      setupStatus: institutionSetupTable.status,
-      approvalCountry: institutionDataClearancesTable.countryCode,
-      approvalState: institutionDataClearancesTable.state,
-      evidenceReference: institutionDataClearancesTable.evidenceReference,
-      transferState: institutionDataClearancesTable.transferState,
-      transferAssessmentReference: institutionDataClearancesTable.transferAssessmentReference,
-      botswanaLocalCopyReference: institutionDataClearancesTable.botswanaLocalCopyReference,
-      botswanaLocalCopyVerifiedAt: institutionDataClearancesTable.botswanaLocalCopyVerifiedAt,
-      approvedAt: institutionDataClearancesTable.approvedAt,
-      expiresAt: institutionDataClearancesTable.expiresAt,
-    }).from(institutionSetupTable)
-      .leftJoin(institutionDataClearancesTable,
-        eq(institutionDataClearancesTable.organizationId,institutionSetupTable.organizationId))
-      .where(eq(institutionSetupTable.organizationId,route.orgId)).limit(1);
-    const decision = assessSchoolDataRelease(record ?? null);
+    const decision = await schoolDataClearance(db, route.orgId);
     if (!decision.allowed) {
       // Do not disclose evidence identifiers or whether an organisation exists.
       res.status(409).json({error:"Institution data processing is pending a jurisdiction-specific review"}); return;

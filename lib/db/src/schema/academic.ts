@@ -14,7 +14,10 @@ export const academicCoursesTable=pgTable("academic_courses",{
  name:varchar("name",{length:200}).notNull(),code:varchar("code",{length:50}).notNull(),
  level:varchar("level",{length:50}).notNull(),credits:integer("credits"),
  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
-},t=>[uniqueIndex("academic_course_org_code_level_unique").on(t.organizationId,t.code,t.level)]);
+},t=>[
+ uniqueIndex("academic_course_org_code_level_unique").on(t.organizationId,t.code,t.level),
+ uniqueIndex("academic_course_org_id_unique").on(t.organizationId,t.id),
+]);
 export const academicPeriodsTable=pgTable("academic_periods",{
  id:serial("id").primaryKey(),organizationId:integer("organization_id").notNull().references(()=>organizationsTable.id,{onDelete:"cascade"}),
  name:varchar("name",{length:100}).notNull(),year:integer("year").notNull(),

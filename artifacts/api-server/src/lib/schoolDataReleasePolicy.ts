@@ -87,8 +87,9 @@ export function identifyCountryScopedSchoolRoute(
     return {kind:"unscoped_sensitive"};
   const direct = /^\/organizations\/([^/]+)(?:\/|$)/.exec(routePath);
   if (direct) {
-    // Only an institution's metadata may be configured without learner approval.
-    if (/^\/organizations\/[^/]+\/setup\/?$/.test(routePath))
+    // School staff can classify their school or withdraw daily-check opt-in while clearance is paused.
+    // The schedule route independently authorizes the class, returns operational settings only, and checks clearance before enabling.
+    if (/^\/organizations\/[1-9][0-9]*\/(?:setup|support\/recommendations\/schedule)$/.test(routePath))
       return {kind:"not_scoped"};
     if (!/^[1-9][0-9]*$/.test(direct[1]) || !Number.isSafeInteger(Number(direct[1])))
       return {kind:"invalid"};

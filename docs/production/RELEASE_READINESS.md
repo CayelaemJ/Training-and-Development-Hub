@@ -26,6 +26,12 @@ This branch is a candidate for synthetic weekend testing. Production release app
 | Performance | Forty successful loopback requests per endpoint at concurrency four. p95 16 ms for liveness and 14 ms for feature-aware PostgreSQL readiness in the production-mode rerun. This measures only the local readiness endpoints. |
 | Deployment and independent approval | No deployment, production migration, live learner test, legal certification, store signing, remote OIDC verification or independent security assessment. The 470 total Node cases include existing coverage. The sprint did not add 250 new cases. See [Known blockers](KNOWN_BLOCKERS.md). |
 
+## Daily early-support checks
+
+School owners and administrators can opt a class and academic year in from Learner Success. CABO checks published comparable results during dated academic periods when the school holds current country clearance. A worker batch retains its position in the class and reuses the same evidence fingerprint as manual scans. Assigned educators and school managers receive an in-app review alert with a direct link to the scoped review queue. Educators still decide whether to assign practice.
+
+The learner-support integration suite covers default-off configuration, opt-in permissions, country clearance revocation, academic calendar pauses, concurrent page claims and recovery after a synthetic database failure. Chromium exercised the alert, class selection, failed activation, successful retry and opt-out. The reviewed worker migration applied and replayed on a disposable PostgreSQL clone with 29 recorded migrations. Two compiled API replicas processed one opted-in class and returned one recommendation. The assigned educator received the alert, an unassigned educator did not receive it, and revocation blocked alert access. All 470 Node tests and 26 organization integration cases passed. Guardian lifecycle messaging and acceptance in an approved staging environment remain open.
+
 ## Changes and environment settings
 
 Use `git log --oneline origin/main..HEAD` and `git diff --stat origin/main...HEAD` to inspect the logical commits and exact file changes. Code changes span the Express API, React UI, Drizzle and additive SQL, curriculum registry and synthetic data, native clients, CircleCI and the Cloudflare container. Feature flags are off by default where rollout or independent evidence is required.

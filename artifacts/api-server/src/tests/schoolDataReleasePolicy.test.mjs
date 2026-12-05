@@ -45,6 +45,9 @@ test("organisation scoped learner routes require reviewed institution id",()=>{
  assert.deepEqual(identifyCountryScopedSchoolRoute("/guardian/reports/learner1","11"),{kind:"scoped",orgId:11});
  assert.deepEqual(identifyCountryScopedSchoolRoute("/organizations/12/setup",undefined),{kind:"not_scoped"});
  assert.deepEqual(identifyCountryScopedSchoolRoute("/organizations/12/setup/",undefined),{kind:"not_scoped"});
+ assert.deepEqual(identifyCountryScopedSchoolRoute("/organizations/12/support/recommendations/schedule",undefined),{kind:"not_scoped"});
+ assert.deepEqual(identifyCountryScopedSchoolRoute("/organizations/12/support/recommendations",undefined),{kind:"scoped",orgId:12});
+ assert.deepEqual(identifyCountryScopedSchoolRoute("/organizations/12/support/recommendations/schedule/review",undefined),{kind:"scoped",orgId:12});
 });
 test("bad org ids and self-report routes fail closed under strict gating",()=>{
  for(const invalid of ["/organizations/0/academic","/organizations/no/academic","/organizations/999999999999999999999/academic"])

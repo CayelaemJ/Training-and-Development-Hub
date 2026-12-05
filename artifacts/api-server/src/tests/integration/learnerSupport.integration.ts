@@ -10,7 +10,9 @@ import academicRouter from "../../routes/academic";
 import { engine } from "./supportTestDb";
 import { verifyNativePilotSignIn } from "./nativePilotSignIn";
 import { verifyEarlySupport } from "./earlySupport.integration";
+import { verifyScheduledSupport } from "./scheduledSupport.integration";
 import { verifyHomework } from "./homework.integration";
+import { schoolDataReleaseMiddleware } from "../../middlewares/schoolDataRelease";
 process.env.ENABLE_LEARNER_SUCCESS_LOOP = "true";
 await engine.exec(`CREATE TABLE users(id varchar PRIMARY KEY,first_name varchar,last_name varchar); CREATE TABLE organizations(id integer PRIMARY KEY);
 CREATE TABLE organization_members(organization_id integer,user_id varchar,role varchar,joined_at timestamptz DEFAULT now());
@@ -42,6 +44,10 @@ app.use((req, res, next) => {
     : undefined;
   req.isAuthenticated = (() => !!req.user) as any;
   next();
+});
+app.use("/api", (req, res, next) => {
+  if (process.env.CABO_COUNTRY_PILOT_ENFORCEMENT === "true") return schoolDataReleaseMiddleware(req, res, next);
+  return next();
 });
 app.use(
   "/api",
@@ -345,6 +351,7 @@ try {
   assert.equal(passportPage.data.items.length, 100);
   assert.ok(passportPage.data.nextCursor);
   await verifyEarlySupport(call, engine);
+  await verifyScheduledSupport(call, engine);
   await verifyHomework(call, engine);
   await verifyNativePilotSignIn();
   console.log(

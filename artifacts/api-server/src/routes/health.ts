@@ -4,6 +4,7 @@ import { HealthCheckResponse } from "@workspace/api-zod";
 import { checkRedisReadiness } from "../lib/redisReadiness";
 import { completeAIJson, hasAiProvider } from "../lib/aiCompletion";
 import { createAiHealthCheck } from "../lib/aiHealth";
+import { scheduledSupportEnabled } from "../lib/scheduledSupportScans";
 
 const router: IRouter = Router();
 
@@ -42,6 +43,7 @@ router.get("/readyz", async (_req, res) => {
     if (process.env.ENABLE_LEARNER_SUCCESS_LOOP === "true") {
       tables.push("learner_support_tickets", "education_framework_versions", "support_recommendations");
     }
+    if (scheduledSupportEnabled()) tables.push("support_scan_schedules", "support_scan_schedules_due_idx", "institution_data_clearances");
     if (process.env.CABO_PRIVACY_REQUESTS_ENABLED === "true") tables.push("privacy_requests");
     if (process.env.CABO_CURRICULUM_KNOWLEDGE_ENABLED === "true") {
       tables.push("curriculum_knowledge_documents", "curriculum_knowledge_chunks");

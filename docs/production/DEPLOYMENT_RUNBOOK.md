@@ -12,6 +12,12 @@ Render remains the existing API and web origin. The Cloudflare container is a ga
 6. For Cloudflare, verify the canonical hostname, database secret, `CABO_LEARNING_OIDC_CLIENT_ID`, `CABO_LEARNING_OIDC_ISSUER_URL`, provider MFA claims, tenant isolation and child-data governance. The candidate forces backend MFA and country-level release enforcement after cutover. For queues and object storage, use the documented staged R2, QStash and notification-outbox paths. Test retry, duplicate delivery, dead letters and alert notification with synthetic jobs. See [Infrastructure operations](../INFRA_OPERATIONS_RUNBOOK.md).
 7. Confirm service alert delivery, DB pool configuration, graceful drain, backup ownership and cost alerts against the environment’s approved resources. Redis readiness and shared limiting are required before running multiple API replicas. Set no provider approval unless independently verified. See [RAG and AI operation](RAG_EVALUATION.md).
 
+## Daily early-support checks
+
+Apply `20261205_scheduled_support_scans` before enabling `CABO_SCHEDULED_SUPPORT_SCANS_ENABLED=true`. The worker also requires `ENABLE_LEARNER_SUCCESS_LOOP=true` and `CABO_COUNTRY_PILOT_ENFORCEMENT=true` because automated recommendations use the country clearance gate. Each school manager separately opts a class and academic year in after a term has been dated and clearance approved. A worker tick runs each minute and processes at most eight pages of 50 learners. A complete class is eligible again after 24 hours. An interrupted page resumes from its stored position.
+
+Disable `CABO_SCHEDULED_SUPPORT_SCANS_ENABLED` to stop the worker on all replicas during rollback. Keep school clearance enforcement active for recommendation reads and preserve the schedule and recommendation rows. School managers can turn off individual schedules while clearance is paused. Manual scans and educator review use the existing Learner Success workflow.
+
 ## Rollback
 
 Disable the relevant feature or block candidate routing first. Restore the prior verified build using the approved host’s rollback action and recheck liveness and readiness. The additive tables retain submitted privacy and educational-review records. Leave their data in place and evaluate service compatibility before changing the schema. A full snapshot restore can lose newer records and requires explicit approval, incident ownership and a tested recovery plan.

@@ -1,8 +1,19 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api } from "@/lib/schoolApi";
+import { api, when } from "@/lib/schoolApi";
 
 type Status = "pending" | "accepted" | "dismissed";
+type ScanSchedule =
+  | { available: false }
+  | {
+      available: true;
+      canManage: boolean;
+      enabled: boolean;
+      clearanceReady: boolean;
+      calendarActive: boolean;
+      lastCompletedAt: string | null;
+      retrying: boolean;
+    };
 type Recommendation = {
   id: number;
   learnerFirstName: string | null;
@@ -43,15 +54,27 @@ const secondary = "min-h-12 rounded-lg border px-4 disabled:opacity-50";
 export function EarlySupportPanel({
   org,
   courses,
+  initialReview,
+  dailyChecksAvailable,
   onTicket,
 }: {
   org: string;
   courses: { id: number; name: string; level: string }[];
+  initialReview?: { courseId: number; academicYear: number };
+  dailyChecksAvailable?: boolean;
   onTicket: (ticketId: number) => void;
 }) {
   const client = useQueryClient();
-  const [course, setCourse] = useState("");
-  const [year, setYear] = useState(String(new Date().getFullYear()));
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    if (initialReview) heading.current?.focus();
+  }, [initialReview]);
+  const [course, setCourse] = useState(
+    initialReview ? String(initialReview.courseId) : "",
+  );
+  const [year, setYear] = useState(
+    String(initialReview?.academicYear ?? new Date().getFullYear()),
+  );
   const [status, setStatus] = useState<Status>("pending");
   const [after, setAfter] = useState(0);
   const [reviewNotice, setReviewNotice] = useState("");
@@ -59,21 +82,53 @@ export function EarlySupportPanel({
   const key = ["support-recommendations", org, course, year];
   const validYear =
     /^\d{4}$/.test(year) && Number(year) >= 2000 && Number(year) <= 2200;
+  const selection = { courseId: course, academicYear: year };
+  const scheduleKey = ["support-scan-schedule", org, course, year];
+  const schedule = useQuery({
+    queryKey: scheduleKey,
+    queryFn: ({ signal }) =>
+      api<ScanSchedule>(
+        prefix + "/schedule?" + new URLSearchParams(selection),
+        { signal },
+      ),
+    enabled: Boolean(dailyChecksAvailable && course && validYear),
+    refetchInterval: (query) =>
+      query.state.data?.available && query.state.data.enabled ? 120_000 : false,
+  });
+  const configured = schedule.data?.available ? schedule.data : null;
+  const changeSchedule = useMutation({
+    mutationFn: (enabled: boolean) =>
+      api<void>(prefix + "/schedule", {
+        method: "POST",
+        body: { courseId: Number(course), academicYear: Number(year), enabled },
+      }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: scheduleKey });
+    },
+  });
 
   const queue = useQuery({
     queryKey: [...key, status, after],
-    queryFn: () =>
+    queryFn: ({ signal }) =>
       api<{ items: Recommendation[]; nextCursor: number | null }>(
         prefix +
           "?" +
           new URLSearchParams({
-            courseId: course,
-            academicYear: year,
+            ...selection,
             status,
             after: String(after),
           }),
+        { signal },
       ),
     enabled: Boolean(course && validYear),
+    refetchInterval:
+      configured?.enabled &&
+      configured.clearanceReady &&
+      configured.calendarActive &&
+      status === "pending" &&
+      after === 0
+        ? 120_000
+        : false,
   });
   const nextPage = queue.data?.nextCursor;
 
@@ -100,7 +155,12 @@ export function EarlySupportPanel({
 
   return (
     <section className="space-y-4" aria-labelledby="early-support-title">
-      <h2 id="early-support-title" className="font-display text-2xl">
+      <h2
+        id="early-support-title"
+        ref={heading}
+        tabIndex={-1}
+        className="font-display text-2xl"
+      >
         Early support review
       </h2>
       <p className="max-w-2xl text-muted-foreground">
@@ -119,12 +179,13 @@ export function EarlySupportPanel({
           <select
             className={field}
             value={course}
-            disabled={scan.isPending}
+            disabled={scan.isPending || changeSchedule.isPending}
             onChange={(event) => {
               setCourse(event.target.value);
               setAfter(0);
               setReviewNotice("");
               scan.reset();
+              changeSchedule.reset();
             }}
           >
             <option value="">Choose a class</option>
@@ -143,12 +204,13 @@ export function EarlySupportPanel({
             min={2000}
             max={2200}
             value={year}
-            disabled={scan.isPending}
+            disabled={scan.isPending || changeSchedule.isPending}
             onChange={(event) => {
               setYear(event.target.value);
               setAfter(0);
               setReviewNotice("");
               scan.reset();
+              changeSchedule.reset();
             }}
           />
         </label>
@@ -194,6 +256,65 @@ export function EarlySupportPanel({
           </p>
         )}
       </div>
+      {schedule.error && (
+        <p role="alert">
+          Daily check settings could not be loaded.{" "}
+          <button
+            type="button"
+            className={secondary}
+            onClick={() => void schedule.refetch()}
+          >
+            Retry
+          </button>
+        </p>
+      )}
+      {configured && (
+        <section
+          aria-labelledby="support-schedule-title"
+          className="space-y-3 rounded-xl border p-4"
+        >
+          <h3 id="support-schedule-title" className="font-medium">
+            Daily checks
+          </h3>
+          <p className="text-sm text-muted-foreground">
+            CABO checks published results during active academic periods. Your
+            school reviews the recommendations before assigning support.
+          </p>
+          <div role="status" className="space-y-1 text-sm">
+            <p>
+              {!configured.enabled
+                ? "Daily checks are off."
+                : !configured.clearanceReady
+                  ? "Checks paused while school data clearance is pending."
+                  : !configured.calendarActive
+                    ? "Checks resume in the next active academic period."
+                    : configured.retrying
+                      ? "The last check was interrupted. CABO will retry it."
+                      : "Daily checks are on."}
+            </p>
+            {configured.lastCompletedAt && (
+              <p>Last full class check · {when(configured.lastCompletedAt)}</p>
+            )}
+          </div>
+          {configured.canManage && (
+            <button
+              type="button"
+              className={secondary}
+              disabled={changeSchedule.isPending || schedule.isFetching}
+              onClick={() => changeSchedule.mutate(!configured.enabled)}
+            >
+              {changeSchedule.isPending
+                ? "Saving daily checks…"
+                : configured.enabled
+                  ? "Turn off daily checks"
+                  : "Turn on daily checks"}
+            </button>
+          )}
+          {changeSchedule.error && (
+            <p role="alert">{changeSchedule.error.message}</p>
+          )}
+        </section>
+      )}
       {queue.isLoading && <p role="status">Loading recommendations…</p>}
       {reviewNotice && <p role="status">{reviewNotice}</p>}
       {queue.error && (
@@ -216,6 +337,9 @@ export function EarlySupportPanel({
           onReviewed={async (ticketId) => {
             if (ticketId === null) setReviewNotice("Recommendation dismissed.");
             await client.invalidateQueries({ queryKey: key });
+            await client.invalidateQueries({
+              queryKey: ["support-recommendation-alert", org],
+            });
             await client.invalidateQueries({
               queryKey: ["support-queue", org],
             });
@@ -357,8 +481,8 @@ function RecommendationCard({
             {decision === "accepted" && (
               <>
                 <p className="text-sm text-muted-foreground">
-                  You will be responsible for the follow-up. The learner can
-                  see the topic, practice instructions and review date.
+                  You will be responsible for the follow-up. The learner can see
+                  the topic, practice instructions and review date.
                 </p>
                 <label>
                   Topic to practise

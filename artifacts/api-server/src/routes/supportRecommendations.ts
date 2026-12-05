@@ -1,26 +1,24 @@
 import { Router, type IRouter } from "express";
-import { and, asc, desc, eq, gt, inArray, sql } from "drizzle-orm";
+import { and, asc, desc, eq, exists, gt, inArray, or } from "drizzle-orm";
 import { z } from "zod/v4";
 import {
-  academicAssessmentsTable as assessments,
   academicCoursesTable as courses,
-  academicGradesTable as grades,
-  academicPeriodsTable as periods,
-  courseEnrollmentsTable as enrollments,
+  courseStaffAssignmentsTable as assignments,
   db,
-  educationFrameworkVersionsTable as frameworks,
   learnerSupportEventsTable as events,
   learnerSupportTicketsTable as tickets,
   organizationMembersTable as members,
   supportRecommendationsTable as recommendations,
   usersTable as users,
 } from "@workspace/db";
+import { assessmentSignals } from "../lib/earlySupportSignals";
 import {
-  assessmentSignals,
-  comparableCategories,
-  defaultSupportRules,
-  evidenceWindow,
-} from "../lib/earlySupportSignals";
+  courseLearners,
+  recentResults,
+  scanSupportPage,
+} from "../lib/supportRecommendationScan";
+import { supportScanScheduleRouter } from "./supportScanSchedule";
+import { scheduledSupportEnabled } from "../lib/scheduledSupportScans";
 
 const positive = z.coerce.number().int().positive().max(2147483647);
 const selection = z.object({
@@ -53,80 +51,7 @@ const reviewInput = z.discriminatedUnion("decision", [
     })
     .strict(),
 ]);
-const learnerPage = 50;
 const queuePage = 25;
-type QueryDb = Pick<typeof db, "select">;
-
-function courseLearners(
-  organizationId: number,
-  courseId: number,
-  database: QueryDb = db,
-) {
-  return database
-    .select({ learnerId: enrollments.userId })
-    .from(enrollments)
-    .innerJoin(
-      members,
-      and(
-        eq(members.userId, enrollments.userId),
-        eq(members.organizationId, organizationId),
-        eq(members.role, "learner"),
-      ),
-    )
-    .where(eq(enrollments.courseId, courseId));
-}
-
-async function recentResults(
-  database: QueryDb,
-  organizationId: number,
-  courseId: number,
-  year: number,
-  learnerIds: string[],
-) {
-  const assessedAt = sql`coalesce(${assessments.dueAt}, ${assessments.createdAt})`;
-  const ranked = database
-    .select({
-      learnerId: grades.learnerId,
-      gradeId: grades.id,
-      title: assessments.title,
-      category: assessments.category,
-      marks: grades.marks,
-      maxMarks: assessments.maxMarks,
-      assessedAt: assessedAt.mapWith(assessments.createdAt).as("assessed_at"),
-      rank: sql<number>`row_number() over (
-      partition by ${grades.learnerId}, ${assessments.category}
-      order by ${assessedAt} desc, ${grades.id} desc
-    )`.as("recent_rank"),
-    })
-    .from(grades)
-    .innerJoin(assessments, eq(grades.assessmentId, assessments.id))
-    .innerJoin(
-      periods,
-      and(
-        eq(assessments.periodId, periods.id),
-        eq(periods.organizationId, organizationId),
-        eq(periods.year, year),
-      ),
-    )
-    .where(
-      and(
-        eq(assessments.organizationId, organizationId),
-        eq(assessments.courseId, courseId),
-        eq(grades.status, "published"),
-        inArray(grades.learnerId, learnerIds),
-        inArray(assessments.category, comparableCategories),
-        sql`${assessments.maxMarks} > 0 and ${assessments.maxMarks} < 'Infinity'::real
-          and ${grades.marks} between 0 and ${assessments.maxMarks} and ${assessedAt} <= now()`,
-      ),
-    )
-    .as("ranked_results");
-
-  return database
-    .select()
-    .from(ranked)
-    .where(sql`${ranked.rank} <= ${evidenceWindow}`);
-}
-
 // Mounted inside the authenticated, feature-gated school support workflow.
 export function supportRecommendationsRouter(
   courseStaff: (org: number, course: number, user: string) => Promise<boolean>,
@@ -151,6 +76,74 @@ export function supportRecommendationsRouter(
       course && (await courseStaff(organizationId, courseId, userId)),
     );
   }
+
+  router.use("/schedule", supportScanScheduleRouter(authorized));
+
+  router.get<{ orgId: string }>("/alert", async (req, res) => {
+    const org = positive.safeParse(req.params.orgId);
+    if (!org.success) {
+      res.sendStatus(400);
+      return;
+    }
+    if (!scheduledSupportEnabled()) {
+      res.sendStatus(404);
+      return;
+    }
+    const actor = req.user!.id;
+    const assigned = db
+      .select({ id: assignments.courseId })
+      .from(assignments)
+      .where(
+        and(
+          eq(assignments.organizationId, org.data),
+          eq(assignments.courseId, recommendations.courseId),
+          eq(assignments.staffId, actor),
+        ),
+      );
+    const reviewers = db
+      .select({ id: members.userId })
+      .from(members)
+      .where(
+        and(
+          eq(members.organizationId, org.data),
+          eq(members.userId, actor),
+          or(
+            inArray(members.role, ["owner", "admin"]),
+            and(
+              inArray(members.role, ["teacher", "assessor"]),
+              exists(assigned),
+            ),
+          ),
+        ),
+      );
+    const [pending] = await db
+      .select({
+        courseId: recommendations.courseId,
+        academicYear: recommendations.academicYear,
+      })
+      .from(recommendations)
+      .innerJoin(
+        courses,
+        and(
+          eq(courses.id, recommendations.courseId),
+          eq(courses.organizationId, org.data),
+        ),
+      )
+      .where(
+        and(
+          eq(recommendations.organizationId, org.data),
+          eq(recommendations.status, "pending"),
+          exists(reviewers),
+          inArray(
+            recommendations.learnerId,
+            courseLearners(org.data, recommendations.courseId),
+          ),
+        ),
+      )
+      .orderBy(desc(recommendations.id))
+      .limit(1);
+    res.json({ pending: pending ?? null });
+  });
 
   router.get<{ orgId: string }>("/", async (req, res) => {
     const org = positive.safeParse(req.params.orgId);
@@ -211,49 +204,18 @@ export function supportRecommendationsRouter(
       res.sendStatus(403);
       return;
     }
-    const learners = courseLearners(org.data, courseId).as("course_learners");
-    const [page, [framework]] = await Promise.all([
-      db
-        .selectDistinct()
-        .from(learners)
-        .where(gt(learners.learnerId, after))
-        .orderBy(asc(learners.learnerId))
-        .limit(learnerPage + 1),
-      db
-        .select({ id: frameworks.id, settings: frameworks.settings })
-        .from(frameworks)
-        .where(eq(frameworks.organizationId, org.data))
-        .orderBy(desc(frameworks.id))
-        .limit(1),
-    ]);
-    const ids = page.slice(0, learnerPage).map(({ learnerId }) => learnerId);
-    const grades = ids.length
-      ? await recentResults(db, org.data, courseId, academicYear, ids)
-      : [];
-    const signals = assessmentSignals(
-      grades,
-      framework?.settings.earlySupport ?? defaultSupportRules,
+    const result = await db.transaction((tx) =>
+      scanSupportPage(
+        tx,
+        {
+          organizationId: org.data,
+          courseId,
+          academicYear,
+        },
+        after,
+      ),
     );
-    const saved = signals.length
-      ? await db
-          .insert(recommendations)
-          .values(
-            signals.map((signal) => ({
-              ...signal,
-              organizationId: org.data,
-              courseId,
-              academicYear,
-              frameworkVersionId: framework?.id,
-            })),
-          )
-          .onConflictDoNothing()
-          .returning({ id: recommendations.id })
-      : [];
-    res.json({
-      learnersChecked: ids.length,
-      added: saved.length,
-      nextCursor: page.length > learnerPage ? ids.at(-1) : null,
-    });
+    res.json(result);
   });
 
   router.post<{ orgId: string; recommendationId: string }>(

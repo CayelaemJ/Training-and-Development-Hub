@@ -108,6 +108,7 @@ export default function LearnerSuccessPage() {
     [baseline, setBaseline] = useState(""),
     [followup, setFollowup] = useState(""),
     [dnaState, setDnaState] = useState("needs_practice");
+  const [initialReview, setInitialReview] = useState<{ courseId: number; academicYear: number }>();
   function openTicket(id: number | null) {
     setSelected(id);
     setText("");
@@ -134,11 +135,20 @@ export default function LearnerSuccessPage() {
     queryFn: () =>
       api<{
         role: string;
+        dailySupportChecksAvailable?: boolean;
         courses: { id: number; name: string; level: string }[];
       }>(prefix + "/options"),
     enabled: !!org,
   });
   const canReviewSupport = ["owner", "admin", "teacher", "assessor"].includes(options.data?.role ?? "");
+  const supportAlert = useQuery({
+    queryKey: ["support-recommendation-alert", org],
+    queryFn: () => api<{ pending: { courseId: number; academicYear: number } | null }>(prefix + "/recommendations/alert"),
+    enabled: Boolean(org && options.data?.dailySupportChecksAvailable && canReviewSupport && options.data.courses.length),
+    refetchInterval: 120_000,
+  });
+  const pendingSupport = canReviewSupport && options.data?.dailySupportChecksAvailable && !supportAlert.isError
+    ? supportAlert.data?.pending : null;
   const queue = useQuery({
     queryKey: ["support-queue", org, after],
     queryFn: () =>
@@ -312,12 +322,26 @@ export default function LearnerSuccessPage() {
             className={
               tab === id ? button : "rounded-lg border px-4 py-2 text-sm"
             }
-            onClick={() => setTab(id)}
+            onClick={() => {
+              if (id === "early-support" && tab !== id) setInitialReview(undefined);
+              setTab(id);
+            }}
           >
             {title}
           </button>
         ))}
       </nav>
+      {pendingSupport && tab !== "early-support" && (
+        <aside className="flex flex-wrap items-center gap-3 rounded-xl border p-4" aria-label="Early support alert">
+          <p role="status">New or outstanding recommendations need an educator’s review.</p>
+          <button type="button" className={button + " min-h-12"} onClick={() => {
+            setInitialReview(pendingSupport);
+            setTab("early-support");
+          }}>
+            Open recommendations that need review
+          </button>
+        </aside>
+      )}
       {error && (
         <p role="alert" className="rounded-lg border border-destructive p-4">
           {error.message}{" "}
@@ -355,6 +379,7 @@ export default function LearnerSuccessPage() {
               setQuestion("");
               setAttempted("");
               setRequestKey(crypto.randomUUID());
+              setInitialReview(undefined);
               if (tab === "early-support") setTab("support");
             }}
           >
@@ -369,7 +394,8 @@ export default function LearnerSuccessPage() {
       )}
       {tab === "reading" && org && <CurriculumReadingPanel key={org} schoolId={org} />}
       {tab === "early-support" && canReviewSupport && options.data && (
-        <EarlySupportPanel key={org} org={org} courses={options.data.courses} onTicket={(ticketId) => {
+        <EarlySupportPanel key={org} org={org} courses={options.data.courses} initialReview={initialReview}
+          dailyChecksAvailable={options.data.dailySupportChecksAvailable} onTicket={(ticketId) => {
           openTicket(ticketId);
           setAfter(0);
           setTab("support");

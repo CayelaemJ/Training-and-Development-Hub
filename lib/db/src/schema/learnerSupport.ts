@@ -1,14 +1,19 @@
 import {
+  boolean,
+  check,
+  foreignKey,
   index,
   integer,
   jsonb,
   pgTable,
+  primaryKey,
   serial,
   text,
   timestamp,
   uniqueIndex,
   varchar,
 } from "drizzle-orm/pg-core";
+import { sql } from "drizzle-orm";
 import { organizationsTable } from "./organizations";
 import { usersTable } from "./auth";
 import { academicCoursesTable, academicGradesTable } from "./academic";
@@ -149,5 +154,53 @@ export const supportRecommendationsTable = pgTable(
       t.status,
       t.id,
     ),
+  ],
+);
+
+export const supportScanSchedulesTable = pgTable(
+  "support_scan_schedules",
+  {
+    organizationId: integer("organization_id").notNull(),
+    courseId: integer("course_id").notNull(),
+    academicYear: integer("academic_year").notNull(),
+    enabled: boolean("enabled").notNull(),
+    learnerCursor: text("learner_cursor").notNull().default(""),
+    nextRunAt: timestamp("next_run_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    lastCompletedAt: timestamp("last_completed_at", { withTimezone: true }),
+    lastFailureAt: timestamp("last_failure_at", { withTimezone: true }),
+    updatedBy: varchar("updated_by").references(() => usersTable.id, {
+      onDelete: "set null",
+    }),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      name: "support_scan_schedules_pkey",
+      columns: [table.organizationId, table.courseId, table.academicYear],
+    }),
+    foreignKey({
+      name: "support_scan_course_tenant_fk",
+      columns: [table.organizationId, table.courseId],
+      foreignColumns: [
+        academicCoursesTable.organizationId,
+        academicCoursesTable.id,
+      ],
+    }).onDelete("cascade"),
+    check(
+      "support_scan_year_check",
+      sql`${table.academicYear} BETWEEN 2000 AND 2200`,
+    ),
+    index("support_scan_schedules_due_idx")
+      .on(
+        table.nextRunAt,
+        table.organizationId,
+        table.courseId,
+        table.academicYear,
+      )
+      .where(sql`${table.enabled}`),
   ],
 );

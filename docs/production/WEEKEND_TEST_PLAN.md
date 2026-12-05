@@ -45,6 +45,13 @@ Budget per warm loopback run is p95 150 ms for liveness and 400 ms for database 
 | Accessibility | With consent, test with a child aged 7–9, teenager, educator, guardian aged 65+ and users of keyboard, magnification, VoiceOver, TalkBack or NVDA. Ask them to find homework, request help and recover after an error. | Keyboard focus order and visibility, announcements, zoom to 200% and reflow at 320 px, 48 px primary targets, high contrast, reduced motion and task completion time. Run an automated WCAG scan on each distinct role page and record manual issues separately. |
 | Data recovery | Restore a backup to an isolated database. Run all reviewed migrations twice, check row counts and synthetic relationships, test background restart, redelivery and dead letter handling. | Time to restore, latest recovered record time, checksum and queue outcomes. Keep original staging and production data unchanged. |
 
+## Daily early-support rehearsal
+
+Apply the ordered migrations to a disposable database. Turn on `ENABLE_LEARNER_SUCCESS_LOOP`, `CABO_COUNTRY_PILOT_ENFORCEMENT` and `CABO_SCHEDULED_SUPPORT_SCANS_ENABLED` for the rehearsal. Give the fictional school current country clearance and a dated academic period. In Learner Success, choose the class and year under Early support review and turn on daily checks as a school manager.
+
+- Include learners with declining comparable published marks, incomplete records, draft marks, and marks in another school. Wait for the worker and verify that only eligible evidence appears. An authorised educator opens the alert and manually reviews it. Verify that learners and unassigned educators receive no alert for that class.
+- Run two API replicas against the disposable database. Interrupt one halfway through a class with more than 50 learners and verify replay, saved position and duplicate prevention. Revoke clearance, end the academic period and turn the schedule off while clearance is paused. Existing recommendations must stay subject to the school clearance gate. Run `node scripts/test-learner-support.mjs` for the synthetic equivalent.
+
 ## Native build and device checks
 
 On each native client, open a school-authored assignment with a synthetic learner account. Interrupt the response to a submission, confirm the answers remain on screen, then check the receipt or resubmit the same answers. Verify the educator sees one pending submission and the learner sees no mark until review. Reopen after marking and confirm each question's feedback. Test school switching, revoked group membership, large text and logout with unsent answers. Check a deadline shortly after local midnight in Gaborone and Johannesburg. Author and mark in the web workspace for this test.

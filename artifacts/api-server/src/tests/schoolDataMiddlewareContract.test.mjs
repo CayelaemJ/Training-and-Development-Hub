@@ -18,7 +18,8 @@ test("no school can self-approve its release from the institution setup route",(
 });
 test("data gate is fail-closed for unresolved school, old schema and unscoped routes",()=>{
  const policy=source("../middlewares/schoolDataRelease.ts");
- assert.match(policy,/assessSchoolDataRelease\(record \?\? null\)/);
+ assert.match(policy,/schoolDataClearance\(db, route\.orgId\)/);
+ assert.match(source("../lib/schoolDataClearance.ts"),/assessSchoolDataRelease\(record \?\? null, now\)/);
  assert.match(policy,/route\.kind === "unscoped_sensitive"/);
  assert.match(policy,/res\.status\(503\)/);
  assert.match(policy,/res\.status\(409\)/);
