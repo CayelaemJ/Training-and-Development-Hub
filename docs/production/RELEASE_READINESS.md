@@ -32,6 +32,10 @@ School owners and administrators can opt a class and academic year in from Learn
 
 The learner-support integration suite covers default-off configuration, opt-in permissions, country clearance revocation, academic calendar pauses, concurrent page claims and recovery after a synthetic database failure. Chromium exercised the alert, class selection, failed activation, successful retry and opt-out. The reviewed worker migration applied and replayed on a disposable PostgreSQL clone with 29 recorded migrations. Two compiled API replicas processed one opted-in class and returned one recommendation. The assigned educator received the alert, an unassigned educator did not receive it, and revocation blocked alert access. All 470 Node tests and 26 organization integration cases passed. Guardian lifecycle messaging and acceptance in an approved staging environment remain open.
 
+## Guardian report privacy
+
+Family report previews and new issued snapshots contain academic results and attendance. Learner and school-manager previews retain their existing private support view. Guardians viewing a previously issued report receive an academic-only view with a checksum for the displayed fields. The stored report, its digest and its integrity result remain intact. Synthetic academic integration tests verify the guardian scope, retained learner access, legacy integrity and the exclusion of private support from new snapshots.
+
 ## Changes and environment settings
 
 Use `git log --oneline origin/main..HEAD` and `git diff --stat origin/main...HEAD` to inspect the logical commits and exact file changes. Code changes span the Express API, React UI, Drizzle and additive SQL, curriculum registry and synthetic data, native clients, CircleCI and the Cloudflare container. Feature flags are off by default where rollout or independent evidence is required.

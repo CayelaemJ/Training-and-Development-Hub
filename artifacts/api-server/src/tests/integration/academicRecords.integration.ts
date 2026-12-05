@@ -13,6 +13,7 @@ import reportCardsRouter from "../../routes/reportCards";
 import institutionRecordsRouter from "../../routes/institutionRecords";
 import { engine } from "./supportTestDb";
 import { createSchemaFromDrizzle, syncSequences } from "./schemaFromDrizzle";
+import { contentDigest } from "../../lib/reportCryptography";
 
 const statementCount = await createSchemaFromDrizzle();
 console.log(`# schema: ${statementCount} statements generated from lib/db/src/schema`);
@@ -170,6 +171,57 @@ try {
     assert.equal(r.data.visibility, "verified_guardian");
     assert.deepEqual(r.data.subjects.map((s: any) => s.percentage), [80]);
   });
+  await check("guardian previews exclude private support while the learner and school retain access", async () => {
+    await engine.exec(`
+      INSERT INTO learner_support_tickets(organization_id,course_id,learner_id,concept,question,attempted,request_key,created_at)
+        VALUES(1,1,'learner-1','Synthetic private topic','Synthetic private question','Synthetic private attempt','report-privacy-fixture','2026-04-02');
+    `);
+    process.env.ENABLE_LEARNER_SUCCESS_LOOP = "true";
+    try {
+      const guardian = await call("g-ok", "/guardian/reports/learner-1?organizationId=1&year=2026");
+      assert.equal(guardian.status, 200);
+      assert.deepEqual(guardian.data.support, []);
+      assert.equal(guardian.data.subjects[0].percentage, 80);
+      for (const [user, path] of [["learner-1", "/reports/me?organizationId=1&year=2026"],
+        ["owner-1", "/organizations/1/reports/learner-1?year=2026"]]) {
+        const report = await call(user, path);
+        assert.equal(report.data.support[0].concept, "Synthetic private topic");
+        assert.doesNotMatch(JSON.stringify(report.data), /Synthetic private question/);
+      }
+    } finally {
+      delete process.env.ENABLE_LEARNER_SUCCESS_LOOP;
+    }
+  });
+  await check("a family view strips legacy private fields without changing stored report integrity", async () => {
+    const historic = {
+      year: 2025, grade: "Grade 6", average: 75, official: false, privateMemo: "Staff-only remark",
+      subjects: [{ name: "Mathematics", percentage: 75, assessmentCount: 2, privateMemo: "Private subject note" }],
+      attendance: { recordedDays: 30, presentDays: 28, rate: 93, privateMemo: "Private absence note" },
+      support: [{ concept: "Synthetic legacy private topic", status: "in_progress" }],
+    };
+    const originalHash = contentDigest(historic);
+    const [{ id }] = (await engine.query<{ id: number }>(`
+      INSERT INTO issued_school_reports(organization_id,learner_id,academic_year,status,snapshot,content_hash,digest_algorithm,submitted_by,reviewed_by,issued_at)
+        VALUES(1,'learner-1',2025,'issued',$1::jsonb,$2,'canonical-json-v2','owner-1','admin-1',now()) RETURNING id`,
+      [JSON.stringify(historic), originalHash])).rows;
+    const path = "/guardian/issued-reports/learner-1?organizationId=1";
+    const family = await call("g-ok", path);
+    assert.equal(family.status, 200);
+    assert.equal(family.data.length, 1);
+    const displayed = family.data[0];
+    assert.equal(displayed.id, id);
+    assert.equal(displayed.snapshotView, "guardian_academic");
+    assert.equal(displayed.snapshot.subjects[0].percentage, 75);
+    assert.doesNotMatch(JSON.stringify(displayed), /Private|private|support/);
+    assert.equal(displayed.contentHash, contentDigest(displayed.snapshot));
+    assert.notEqual(displayed.contentHash, originalHash);
+    const integrity = await call("g-ok", `/organizations/1/report-issuance/${id}/integrity`);
+    assert.equal(integrity.data.hashValid, true);
+    const original = await call("learner-1", "/organizations/1/report-issuance/me");
+    assert.deepEqual(original.data[0].snapshot, historic);
+    assert.equal(original.data[0].contentHash, originalHash);
+    for (const actor of ["g-other", "g-revoked", "stranger"]) assert.equal((await call(actor, path)).status, 403);
+  });
   await check("guardians are refused when any link in the chain is missing", async () => {
     assert.equal((await call("g-pending", "/guardian/reports/learner-1?organizationId=1&year=2026")).status, 403, "relationship not verified");
     assert.equal((await call("g-other", "/guardian/reports/learner-1?organizationId=1&year=2026")).status, 403, "verified only at another school");
@@ -286,12 +338,15 @@ try {
     assert.deepEqual(guardian.data.subjects.map((subject: any) => [subject.name, subject.assessmentCount, subject.percentage]), [["Mathematics", 2, 80]]);
     const native = await call("learner-1", "/reports/me?organizationId=1&year=2026");
     assert.deepEqual(native.data.subjects, guardian.data.subjects);
-    const r = await call("owner-1", "/organizations/1/report-issuance", { body: { learnerId: "learner-1", academicYear: 2026 } });
+    process.env.ENABLE_LEARNER_SUCCESS_LOOP = "true";
+    const r = await call("owner-1", "/organizations/1/report-issuance", { body: { learnerId: "learner-1", academicYear: 2026 } })
+      .finally(() => { delete process.env.ENABLE_LEARNER_SUCCESS_LOOP; });
     assert.equal(r.status, 201);
-    const snapshot = (await engine.query<{ snapshot: { subjects: unknown } }>(
+    const snapshot = (await engine.query<{ snapshot: { subjects: unknown; support: unknown } }>(
       "SELECT snapshot FROM issued_school_reports WHERE id=$1", [r.data.id],
     )).rows[0].snapshot;
     assert.deepEqual(snapshot.subjects, guardian.data.subjects);
+    assert.deepEqual(snapshot.support, []);
   });
   await check("publication preserves a grade already recorded by an educator", async () => {
     await engine.exec(`
