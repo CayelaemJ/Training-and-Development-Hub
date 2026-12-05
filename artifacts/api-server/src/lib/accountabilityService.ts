@@ -61,10 +61,10 @@ export async function openCase(input: {
   const awareAt = input.awareAt && input.awareAt <= now ? input.awareAt : now;
   const severity = effectiveSeverity(input.kind, input.severity);
   const level = initialLevel(input.kind, severity);
-  const regime = await regimeForOrganization(input.organizationId);
   const due = deadlines(severity, now);
   const exclude = [input.subjectUserId ?? ""].filter(Boolean);
   const run = async (tx: Executor) => {
+    const regime = await regimeForOrganization(input.organizationId, tx);
     const owner = await chooseOwner(tx, input.organizationId, level, exclude);
     const [row] = await tx.insert(accountabilityCasesTable).values({
       organizationId: input.organizationId, kind: input.kind, severity, status: "open",
@@ -111,7 +111,9 @@ export async function sweepOverdue(organizationId?: number, now = new Date()): P
           const updated = await tx.update(accountabilityCasesTable).set({
             ...(decision.reason === "acknowledgement_overdue" ? { acknowledgeDueAt: fresh.acknowledgeDueAt } : { resolveDueAt: fresh.acknowledgeDueAt }),
             updatedAt: now,
-          }).where(and(eq(accountabilityCasesTable.id, c.id), eq(accountabilityCasesTable.escalationLevel, c.escalationLevel), eq(accountabilityCasesTable.status, c.status)))
+          }).where(and(eq(accountabilityCasesTable.id, c.id), eq(accountabilityCasesTable.escalationLevel, c.escalationLevel),
+            eq(accountabilityCasesTable.status, c.status), eq(accountabilityCasesTable.acknowledgeDueAt, c.acknowledgeDueAt),
+            eq(accountabilityCasesTable.resolveDueAt, c.resolveDueAt)))
             .returning({ id: accountabilityCasesTable.id });
           if (!updated.length) return;
           await recordEvent(tx, { caseId: c.id, organizationId: c.organizationId, actorId: null, action: "overdue_at_top", note: `${decision.reason}; owner ${c.assignedTo ?? "none"}`, fromLevel: c.escalationLevel, toLevel: c.escalationLevel });
@@ -124,7 +126,9 @@ export async function sweepOverdue(organizationId?: number, now = new Date()): P
           acknowledgeDueAt: decision.acknowledgeDueAt, resolveDueAt: decision.resolveDueAt,
           // A new owner must acknowledge again.
           status: c.status === "acknowledged" ? "open" : c.status, updatedAt: now,
-        }).where(and(eq(accountabilityCasesTable.id, c.id), eq(accountabilityCasesTable.escalationLevel, c.escalationLevel), eq(accountabilityCasesTable.status, c.status)))
+        }).where(and(eq(accountabilityCasesTable.id, c.id), eq(accountabilityCasesTable.escalationLevel, c.escalationLevel),
+          eq(accountabilityCasesTable.status, c.status), eq(accountabilityCasesTable.acknowledgeDueAt, c.acknowledgeDueAt),
+          eq(accountabilityCasesTable.resolveDueAt, c.resolveDueAt)))
           .returning({ id: accountabilityCasesTable.id });
         if (!updated.length) return;
         await recordEvent(tx, { caseId: c.id, organizationId: c.organizationId, actorId: null, action: "escalated", note: `${decision.reason}; missed by ${c.assignedTo ?? "no owner"}`, fromLevel: c.escalationLevel, toLevel: decision.toLevel });

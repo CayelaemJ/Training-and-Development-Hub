@@ -1,7 +1,8 @@
 import OpenAI from "openai";
 import { logger } from "./logger";
 import { createProviderScheduler, ProviderQuotaError } from "./providerQuota";
-import { groqApiKey } from "./aiProviderPolicy";
+import { aiProviderConfiguration, groqApiKey, groqOperationAllowed } from "./aiProviderPolicy";
+import { AI_HEALTH_PAYLOAD, AI_HEALTH_PROMPT, validHealthAnswer } from "./aiHealth";
 import { recordAiMetric, type AiOperation } from "./aiObservability";
 const providerSchedulers = { groq: createProviderScheduler() };
 
@@ -18,8 +19,8 @@ export class AiUnavailableError extends Error {
   }
 }
 
-export function hasAiProvider(): boolean {
-  return groqApiKey() !== null;
+export function hasAiProvider(operation: AiOperation = "provider_smoke_test"): boolean {
+  return groqOperationAllowed(operation) && groqApiKey() !== null;
 }
 
 const groqModelCache: { expires: number; models: string[] | null } = { expires: 0, models: null };
@@ -60,7 +61,7 @@ async function configuredProviders(): Promise<Provider[]> {
     const client = new OpenAI({ apiKey, baseURL: GROQ_BASE_URL, timeout: 25_000, maxRetries: 0 });
     const discovered = await groqModels(client);
     const candidates = cleanModels([
-      process.env.GROQ_EXAM_MODEL,
+      aiProviderConfiguration().developmentModel,
       "qwen/qwen3.8-27b",
       "openai/gpt-oss-20b",
       "llama-3.3-70b-versatile",
@@ -91,7 +92,10 @@ export async function completeAIJson<T>(args: {
 }): Promise<{ value: T; modelId: string; inputTokens: number | null; outputTokens: number | null }> {
   const startedAt=Date.now();
   const operation=args.operation??"ai_generation";
-  const deadline=Date.now()+180000;
+  // Keep the authorization check before model discovery as well as inference.
+  // The sole permitted request uses fixed code-owned input regardless of caller data.
+  if (!hasAiProvider(operation)) throw new AiUnavailableError();
+  const deadline=startedAt+15000;
   let quotaError: ProviderQuotaError | undefined;
   let lastModel="unresolved";
   const providers = await configuredProviders();
@@ -115,16 +119,18 @@ export async function completeAIJson<T>(args: {
           const response = await providerSchedulers[provider.name](() => provider.client.chat.completions.create({
             model,
             messages: [
-              { role: "system", content: args.system + " Return exactly one valid JSON object. No markdown and no extra text." },
-              { role: "user", content: JSON.stringify(args.payload) },
+              { role: "system", content: AI_HEALTH_PROMPT },
+              { role: "user", content: JSON.stringify(AI_HEALTH_PAYLOAD) },
             ],
             ...(jsonMode ? { response_format: { type: "json_object" as const } } : {}),
             ...(provider.name === "groq" && model.startsWith("openai/gpt-oss-") ? { reasoning_effort: "low" as const } : {}),
-            max_completion_tokens: args.maxCompletionTokens ?? 3500,
+            max_completion_tokens: 256,
           },{timeout:Math.min(25000,Math.max(1,deadline-Date.now())),signal:AbortSignal.timeout(Math.max(1,deadline-Date.now()))}), deadline);
           const body = response.choices[0]?.message?.content;
           if (!body) throw new Error("Empty completion");
-          const parsed = args.validate(jsonFromAnswer(body));
+          const payload = jsonFromAnswer(body);
+          validHealthAnswer(payload);
+          const parsed = args.validate(payload);
           logger.info({ provider: provider.name, model }, "CABO AI completion validated");
           const inputTokens=response.usage?.prompt_tokens??null;
           const outputTokens=response.usage?.completion_tokens??null;

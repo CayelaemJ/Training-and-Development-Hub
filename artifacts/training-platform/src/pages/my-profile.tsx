@@ -10,7 +10,7 @@ import { api } from "@/lib/schoolApi";
 
 type Profile = { displayName: string; pronouns: string; bio: string; avatarStyle: "initials" | "pattern" | "photo"; avatarColor: Appearance["accent"]; initials: string; name: string };
 type Me = { profile: Profile; appearance: Appearance; photo: { status: string; url: string } | null };
-type Approval = { learnerId: string; childName: string; url: string };
+type Approval = { learnerId: string; token: string; childName: string; url: string };
 
 export const PINNABLE: { href: string; label: string }[] = [
   { href: "/", label: "My dashboard" }, { href: "/class-chat", label: "Class chat" }, { href: "/accountability", label: "Concerns" },
@@ -62,7 +62,12 @@ export default function MyProfilePage() {
   }
   async function removePhoto() { await api("/me/photo", { method: "DELETE" }); setMessage("Picture removed."); await load(); }
   async function decide(a: Approval, decision: "approved" | "declined") {
-    try { await api(`/me/photo-approvals/${encodeURIComponent(a.learnerId)}`, { method: "POST", body: { decision } }); setApprovals(approvals.filter(x => x.learnerId !== a.learnerId)); }
+    setError(""); setMessage("");
+    try {
+      await api(`/me/photo-approvals/${encodeURIComponent(a.learnerId)}`, { method: "POST", body: { decision, token: a.token } });
+      setApprovals(items => items.filter(x => x.token !== a.token));
+      setMessage(decision === "approved" ? "Picture approved." : "Picture declined.");
+    }
     catch (e) { setError((e as Error).message); }
   }
   const toggle = (key: keyof Appearance) => preview({ ...look, [key]: !look[key] } as Appearance);

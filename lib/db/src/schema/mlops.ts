@@ -1,4 +1,4 @@
-import { boolean, check, foreignKey, index, integer, pgTable, serial, timestamp, uniqueIndex, varchar, real } from "drizzle-orm/pg-core";
+import { boolean, check, foreignKey, index, integer, pgTable, serial, timestamp, unique, varchar, real } from "drizzle-orm/pg-core";
 import { organizationsTable } from "./organizations";
 import { sql } from "drizzle-orm";
 import { usersTable } from "./auth";
@@ -16,8 +16,8 @@ export const mlModelVersionsTable = pgTable("ml_model_versions", {
   approvedAt: timestamp("approved_at", { withTimezone: true }),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, t => [
-  uniqueIndex("ml_model_version_unique").on(t.organizationId, t.modelKey, t.version),
-  uniqueIndex("ml_model_versions_id_org_unique").on(t.id, t.organizationId),
+  unique("ml_model_version_unique").on(t.organizationId, t.modelKey, t.version),
+  unique("ml_model_versions_id_org_unique").on(t.id, t.organizationId),
   index("ml_model_versions_lookup").on(t.organizationId, t.modelKey, t.status),
   check("ml_model_versions_status_check", sql`${t.status} in ('shadow', 'approved', 'paused', 'retired')`),
   check("ml_model_versions_provider_check", sql`${t.provider} in ('groq', 'openai', 'huggingface')`),

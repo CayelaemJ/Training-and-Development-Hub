@@ -5,6 +5,9 @@ import {
   useMutation,
   useQueryClient,
 } from "@tanstack/react-query";
+import { CurriculumReadingPanel } from "@/components/curriculum-reading-panel";
+import { EarlySupportPanel } from "@/components/early-support-panel";
+import { FamilySupportUpdate } from "@/components/family-support-update";
 // member:false = listed only through a platform administrator's audited view.
 type Org = { id: number; name: string; role: string; member?: boolean };
 type Outcome = { baseline: number; followup: number; improvementPp: number };
@@ -25,6 +28,7 @@ type Ticket = {
   updatedAt: string;
 };
 type Detail = {
+  origin?: "educator_plan" | "learner_request";
   publishedResults: {
     id: number;
     title: string;
@@ -40,6 +44,7 @@ type Detail = {
   ticket: Ticket;
   staff: boolean;
   owner: boolean;
+  canShareFamilyUpdate?: boolean;
   history: {
     id: number;
     kind: string;
@@ -105,6 +110,16 @@ export default function LearnerSuccessPage() {
     [baseline, setBaseline] = useState(""),
     [followup, setFollowup] = useState(""),
     [dnaState, setDnaState] = useState("needs_practice");
+  const [initialReview, setInitialReview] = useState<{ courseId: number; academicYear: number }>();
+  function openTicket(id: number | null) {
+    setSelected(id);
+    setText("");
+    setReview("");
+    setAssignee("");
+    setBaseline("");
+    setFollowup("");
+    setDnaState("needs_practice");
+  }
   const orgs = useQuery({
     queryKey: ["support-orgs"],
     queryFn: () => api<Org[]>("/organizations"),
@@ -122,10 +137,20 @@ export default function LearnerSuccessPage() {
     queryFn: () =>
       api<{
         role: string;
+        dailySupportChecksAvailable?: boolean;
         courses: { id: number; name: string; level: string }[];
       }>(prefix + "/options"),
     enabled: !!org,
   });
+  const canReviewSupport = ["owner", "admin", "teacher", "assessor"].includes(options.data?.role ?? "");
+  const supportAlert = useQuery({
+    queryKey: ["support-recommendation-alert", org],
+    queryFn: () => api<{ pending: { courseId: number; academicYear: number } | null }>(prefix + "/recommendations/alert"),
+    enabled: Boolean(org && options.data?.dailySupportChecksAvailable && canReviewSupport && options.data.courses.length),
+    refetchInterval: 120_000,
+  });
+  const pendingSupport = canReviewSupport && options.data?.dailySupportChecksAvailable && !supportAlert.isError
+    ? supportAlert.data?.pending : null;
   const queue = useQuery({
     queryKey: ["support-queue", org, after],
     queryFn: () =>
@@ -179,7 +204,7 @@ export default function LearnerSuccessPage() {
         requestKey,
       }),
     onSuccess: async (t) => {
-      setSelected(t.id);
+      openTicket(t.id);
       setQuestion("");
       setAttempted("");
       setConcept("");
@@ -286,6 +311,8 @@ export default function LearnerSuccessPage() {
       >
         {[
           ["support", "Success Loop"],
+          ...(!noSchool ? [["reading", "Curriculum reading"]] : []),
+          ...(canReviewSupport ? [["early-support", "Early support review"]] : []),
           ["dna", "Learning DNA"],
           ["accountability", "Intervention Accountability"],
           ["passport", "Learner Passport"],
@@ -297,12 +324,26 @@ export default function LearnerSuccessPage() {
             className={
               tab === id ? button : "rounded-lg border px-4 py-2 text-sm"
             }
-            onClick={() => setTab(id)}
+            onClick={() => {
+              if (id === "early-support" && tab !== id) setInitialReview(undefined);
+              setTab(id);
+            }}
           >
             {title}
           </button>
         ))}
       </nav>
+      {pendingSupport && tab !== "early-support" && (
+        <aside className="flex flex-wrap items-center gap-3 rounded-xl border p-4" aria-label="Early support alert">
+          <p role="status">New or outstanding recommendations need an educator’s review.</p>
+          <button type="button" className={button + " min-h-12"} onClick={() => {
+            setInitialReview(pendingSupport);
+            setTab("early-support");
+          }}>
+            Open recommendations that need review
+          </button>
+        </aside>
+      )}
       {error && (
         <p role="alert" className="rounded-lg border border-destructive p-4">
           {error.message}{" "}
@@ -325,7 +366,7 @@ export default function LearnerSuccessPage() {
           accountability. Learning DNA and the passport tabs show your own records.
         </p>
       )}
-      {!noSchool && ["support", "accountability", "framework"].includes(tab) && (
+      {!noSchool && ["support", "reading", "early-support", "accountability", "framework"].includes(tab) && (
         <label className="block text-sm">
           School
           <select
@@ -333,9 +374,15 @@ export default function LearnerSuccessPage() {
             value={org}
             onChange={(e) => {
               setOrg(e.target.value);
-              setSelected(null);
+              openTicket(null);
               setAfter(0);
               setCourse("");
+              setConcept("");
+              setQuestion("");
+              setAttempted("");
+              setRequestKey(crypto.randomUUID());
+              setInitialReview(undefined);
+              if (tab === "early-support") setTab("support");
             }}
           >
             <option value="">Choose school</option>
@@ -346,6 +393,15 @@ export default function LearnerSuccessPage() {
             ))}
           </select>
         </label>
+      )}
+      {tab === "reading" && org && <CurriculumReadingPanel key={org} schoolId={org} />}
+      {tab === "early-support" && canReviewSupport && options.data && (
+        <EarlySupportPanel key={org} org={org} courses={options.data.courses} initialReview={initialReview}
+          dailyChecksAvailable={options.data.dailySupportChecksAvailable} onTicket={(ticketId) => {
+          openTicket(ticketId);
+          setAfter(0);
+          setTab("support");
+        }} />
       )}
       {tab === "support" && (
         <>
@@ -437,7 +493,7 @@ export default function LearnerSuccessPage() {
                       (selected === x.id ? "border-primary bg-primary/5" : "")
                     }
                     key={x.id}
-                    onClick={() => setSelected(x.id)}
+                    onClick={() => openTicket(x.id)}
                   >
                     <strong>{x.concept}</strong>
                     <span className="mt-1 block text-xs uppercase text-muted-foreground">
@@ -482,9 +538,11 @@ export default function LearnerSuccessPage() {
                     <span>{label(t.status)}</span>
                   </div>
                   <p className="whitespace-pre-wrap">{t.question}</p>
-                  <p className="text-sm text-muted-foreground">
-                    Already attempted: {t.attempted}
-                  </p>
+                  {detail.data?.origin !== "educator_plan" && (
+                    <p className="text-sm text-muted-foreground">
+                      Already attempted: {t.attempted}
+                    </p>
+                  )}
                   <div className="grid grid-cols-3 gap-3 rounded-xl bg-primary/5 p-4">
                     {[
                       ["Initial", t.outcome?.baseline],
@@ -525,6 +583,7 @@ export default function LearnerSuccessPage() {
                       </li>
                     ))}
                   </ol>
+                  {detail.data?.canShareFamilyUpdate && <FamilySupportUpdate key={`${org}:${t.id}`} org={org} ticket={t.id} />}
                   <button
                     className={button}
                     disabled={guidance.isPending}
@@ -922,6 +981,7 @@ type FrameworkConfig = {
     curriculumVersion: string;
     notes: string;
     gradingScale: { label: string; minimumPercent: number }[];
+    earlySupport?: { lowMarkPercent: number; declinePoints: number };
   };
 };
 function FrameworkEditor({ org }: { org: string }) {
@@ -936,6 +996,8 @@ function FrameworkEditor({ org }: { org: string }) {
     ),
     [version, setVersion] = useState(""),
     [notes, setNotes] = useState(""),
+    [lowMark, setLowMark] = useState("50"),
+    [decline, setDecline] = useState("15"),
     [scale, setScale] = useState(
       '[{"label":"Pass","minimumPercent":50},{"label":"Needs support","minimumPercent":0}]',
     );
@@ -959,6 +1021,8 @@ function FrameworkEditor({ org }: { org: string }) {
     setLevels(value.settings.levels.join(", "));
     setVersion(value.settings.curriculumVersion);
     setNotes(value.settings.notes);
+    setLowMark(String(value.settings.earlySupport?.lowMarkPercent ?? 50));
+    setDecline(String(value.settings.earlySupport?.declinePoints ?? 15));
     setScale(JSON.stringify(value.settings.gradingScale, null, 2));
   }, [current.data?.current?.id]);
   const save = useMutation({
@@ -986,6 +1050,7 @@ function FrameworkEditor({ org }: { org: string }) {
           curriculumVersion: version,
           notes,
           gradingScale: parsed,
+          earlySupport: { lowMarkPercent: Number(lowMark), declinePoints: Number(decline) },
         },
       });
     },
@@ -1060,6 +1125,16 @@ function FrameworkEditor({ org }: { org: string }) {
               value={scale}
               onChange={(e) => setScale(e.target.value)}
             />
+          </label>
+          <label className="text-sm">
+            Early support threshold (%)
+            <input required className={field} type="number" min={1} max={100} value={lowMark}
+              onChange={(event) => setLowMark(event.target.value)} />
+          </label>
+          <label className="text-sm">
+            Early support decline (percentage points)
+            <input required className={field} type="number" min={1} max={100} value={decline}
+              onChange={(event) => setDecline(event.target.value)} />
           </label>
           <button disabled={save.isPending} className={button}>
             Save new framework version

@@ -87,8 +87,9 @@ export function identifyCountryScopedSchoolRoute(
     return {kind:"unscoped_sensitive"};
   const direct = /^\/organizations\/([^/]+)(?:\/|$)/.exec(routePath);
   if (direct) {
-    // Only an institution's metadata may be configured without learner approval.
-    if (/^\/organizations\/[^/]+\/setup\/?$/.test(routePath))
+    // School staff can classify their school or withdraw daily-check opt-in while clearance is paused.
+    // The schedule route independently authorizes the class, returns operational settings only, and checks clearance before enabling.
+    if (/^\/organizations\/[1-9][0-9]*\/(?:setup|support\/recommendations\/schedule)$/.test(routePath))
       return {kind:"not_scoped"};
     if (!/^[1-9][0-9]*$/.test(direct[1]) || !Number.isSafeInteger(Number(direct[1])))
       return {kind:"invalid"};
@@ -103,7 +104,7 @@ export function identifyCountryScopedSchoolRoute(
   // These personal records have no trustworthy institution selector. Until the
   // authorised per-school scoping design is implemented they must not be
   // released under the strict country pilot gate.
-  if (/^\/(?:institution-records(?:\/|$)|guardian-relationships(?:\/|$)|guardian\/children\/?$|learner-journey(?:\/|$)|native\/mobile\/parent(?:\/|$)|my-assignments\/?$|learner-passport(?:\/|$)|school\/attendance\/me\/?$|school-stages\/me\/?$|report-issuance\/(?:me\/?$|[1-9][0-9]*\/integrity\/?$)|guardian\/issued-reports(?:\/|$)|assignments(?:\/|$)|written-exams(?:\/|$)|quizzes(?:\/|$)|materials(?:\/|$)|storage(?:\/|$)|admissions\/applications(?:\/|$)|development-plans(?:\/|$)|education-command(?:\/|$)|potential(?:\/|$)|passport(?:\/|$)|career(?:\/|$)|opportunities(?:\/|$)|platform(?:\/|$))/.test(routePath))
+  if (/^\/(?:institution-records(?:\/|$)|guardian-relationships(?:\/|$)|guardian\/children\/?$|learner-journey(?:\/|$)|native\/mobile\/parent(?:\/|$)|my-assignments\/?$|my-assignment-results\/?$|learner-passport(?:\/|$)|school\/attendance\/me\/?$|school-stages\/me\/?$|report-issuance\/(?:me\/?$|[1-9][0-9]*\/integrity\/?$)|guardian\/issued-reports(?:\/|$)|assignments(?:\/|$)|written-exams(?:\/|$)|quizzes(?:\/|$)|materials(?:\/|$)|storage(?:\/|$)|admissions\/applications(?:\/|$)|development-plans(?:\/|$)|education-command(?:\/|$)|potential(?:\/|$)|passport(?:\/|$)|career(?:\/|$)|opportunities(?:\/|$)|platform(?:\/|$))/.test(routePath))
     return {kind:"unscoped_sensitive"};
   return {kind:"not_scoped"};
 }

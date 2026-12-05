@@ -61,16 +61,28 @@ test("the school's country selects POPIA or the Botswana DPA; unknown gets the s
   assert.equal(REGIMES.ZA.breachRegulatorHours.kind, "internal");
   assert.equal(UNSET_REGIME.childSelfConsentAge.value, null);
   assert.equal(UNSET_REGIME.localCopyOnTransfer.value, true);
+  assert.equal(UNSET_REGIME.breachRegulatorHours.kind, "internal");
   assert.ok(UNSET_REGIME.breachRegulatorHours.value <= Math.min(REGIMES.ZA.breachRegulatorHours.value, REGIMES.BW.breachRegulatorHours.value));
 });
 
-test("children's consent follows each country", () => {
-  assert.equal(childMayConsentAlone(REGIMES.BW, 16), true);
-  assert.equal(childMayConsentAlone(REGIMES.BW, 15), false);
-  assert.equal(childMayConsentAlone(REGIMES.ZA, 17), false);
+test("only a verified Botswana exception permits self-consent by a child", () => {
+  const approved = { informationSocietyService: true, prescribedMannerVerified: true };
+  assert.equal(childMayConsentAlone(REGIMES.BW, 16), false);
+  assert.equal(childMayConsentAlone(REGIMES.BW, 16, { ...approved, informationSocietyService: false }), false);
+  assert.equal(childMayConsentAlone(REGIMES.BW, 16, { ...approved, prescribedMannerVerified: false }), false);
+  assert.equal(childMayConsentAlone(REGIMES.BW, 16, approved), true);
+  assert.equal(childMayConsentAlone(REGIMES.BW, 15, approved), false);
+  assert.equal(childMayConsentAlone(REGIMES.ZA, 17, approved), false);
   assert.equal(childMayConsentAlone(REGIMES.ZA, 18), true);
-  assert.equal(childMayConsentAlone(UNSET_REGIME, 17), false);
-  assert.equal(childMayConsentAlone(REGIMES.BW, null), false, "unknown age needs a guardian");
+  assert.equal(childMayConsentAlone(UNSET_REGIME, 17, approved), false);
+  assert.equal(childMayConsentAlone(REGIMES.BW, null, approved), false);
+  assert.equal(childMayConsentAlone(REGIMES.BW, 16.5, approved), false);
+});
+
+test("Botswana privacy guidance distinguishes the internal response target from the statutory calendar month", () => {
+  assert.equal(REGIMES.BW.subjectRequestDays.kind, "internal");
+  assert.match(REGIMES.BW.subjectRequestDays.basis, /one calendar month/);
+  assert.equal(new URL(REGIMES.BW.regulator.url).hostname, "elaws.gov.bw");
 });
 
 test("time zone only suggests a country", () => {

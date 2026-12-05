@@ -21,6 +21,7 @@ public sealed record OrganizationMembership(int Id, string Name, string Role);
 // ---- Learner ------------------------------------------------------------
 public record NativeMaterialSummary(int Id, string Title);
 public record NativeMaterialPage(int Id, string Title, string Text, int Offset, int? NextOffset);
+public record NativeMaterialAnswer(string Answer, IReadOnlyList<string> Excerpts);
 
 public record NativeQuizSummary(int Id, string Title, int QuestionCount, double? LatestScore);
 public record NativeQuizQuestion(string Prompt, IReadOnlyList<string> Options);
@@ -35,8 +36,14 @@ public sealed record LearnerReport(
     int OrganizationId, int Year, string Grade, double? Average,
     int? AttendanceRate, IReadOnlyList<SubjectScore> Subjects);
 
-public sealed record WrittenAssignment(
-    int Id, int ExamId, string Title, int OrganizationId, string Organization, string? DueAt);
+public sealed record WrittenAssignment(int Id, string Title, string? DueAt, string? SubmittedAt, string? ReviewedAt);
+public sealed record WrittenAssignmentPage(IReadOnlyList<WrittenAssignment> Items, int? Next);
+public sealed record WrittenAssignmentQuestion(string Prompt, int MaxMarks);
+public sealed record WrittenAssignmentFeedback(double AwardedMarks, double MaxMarks, string Feedback);
+public sealed record WrittenAssignmentResult(double AwardedMarks, double MaxMarks, IReadOnlyList<WrittenAssignmentFeedback> Marks);
+public sealed record WrittenAssignmentReceipt(string SubmittedAt, WrittenAssignmentResult? Result);
+public sealed record WrittenAssignmentDetail(int Id, string Title, string? DueAt, IReadOnlyList<WrittenAssignmentQuestion> Questions,
+    WrittenAssignmentReceipt? Receipt, bool PreviouslySubmitted);
 
 public sealed record JourneyEntry(int Id, string InstitutionName, string Stage, int AcademicYear, string Note);
 public sealed record JourneyMilestone(int Id, string Title, string Description, string Kind, int Year);

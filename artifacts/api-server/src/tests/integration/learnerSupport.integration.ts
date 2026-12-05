@@ -6,8 +6,13 @@ import { readFile } from "node:fs/promises";
 import express from "express";
 import router from "../../routes/learnerSupport";
 import frameworkRouter from "../../routes/educationFrameworks";
+import academicRouter from "../../routes/academic";
 import { engine } from "./supportTestDb";
 import { verifyNativePilotSignIn } from "./nativePilotSignIn";
+import { verifyEarlySupport } from "./earlySupport.integration";
+import { verifyScheduledSupport } from "./scheduledSupport.integration";
+import { verifyHomework } from "./homework.integration";
+import { schoolDataReleaseMiddleware } from "../../middlewares/schoolDataRelease";
 process.env.ENABLE_LEARNER_SUCCESS_LOOP = "true";
 await engine.exec(`CREATE TABLE users(id varchar PRIMARY KEY,first_name varchar,last_name varchar); CREATE TABLE organizations(id integer PRIMARY KEY);
 CREATE TABLE organization_members(organization_id integer,user_id varchar,role varchar,joined_at timestamptz DEFAULT now());
@@ -40,12 +45,17 @@ app.use((req, res, next) => {
   req.isAuthenticated = (() => !!req.user) as any;
   next();
 });
+app.use("/api", (req, res, next) => {
+  if (process.env.CABO_COUNTRY_PILOT_ENFORCEMENT === "true") return schoolDataReleaseMiddleware(req, res, next);
+  return next();
+});
 app.use(
   "/api",
   router,
   frameworkRouter,
   institutionRecordsRouter,
   progressionRouter,
+  academicRouter,
 );
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>((r) => server.once("listening", r));
@@ -75,6 +85,7 @@ try {
       levels: ["Form 1", "Form 2"],
       curriculumVersion: "pilot-2026",
       notes: "School reviewed pilot only",
+      earlySupport: { lowMarkPercent: 55, declinePoints: 15 },
       gradingScale: [
         { label: "Developing", minimumPercent: 0 },
         { label: "Pass", minimumPercent: 50 },
@@ -339,6 +350,9 @@ try {
   const passportPage = await call("child-a", "/learner-passport/me");
   assert.equal(passportPage.data.items.length, 100);
   assert.ok(passportPage.data.nextCursor);
+  await verifyEarlySupport(call, engine);
+  await verifyScheduledSupport(call, engine);
+  await verifyHomework(call, engine);
   await verifyNativePilotSignIn();
   console.log(
     "PASS: HTTP authentication, school isolation, course authorization, Botswana framework version, idempotency, optimistic concurrency, complete 42→72 success loop, evidence gating, learner acknowledgement, private passport, DNA review and reopening. Migration replay passed.",

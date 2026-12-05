@@ -392,8 +392,8 @@ router.post("/materials/:id/quizzes", async (req, res): Promise<void> => {
     return;
   }
 
-  if (!hasAiProvider()) {
-    res.status(503).json({ error: "AI quiz generation is not configured. Please contact the administrator." });
+  if (!hasAiProvider("quiz")) {
+    res.status(503).json({ error: "Generating practice tests from uploaded materials is unavailable. Existing practice tests are still available." });
     return;
   }
 

@@ -23,9 +23,10 @@ test("the tour names demo usernames but never a password", () => {
 });
 
 test("quick jump only lists pages the person may open", () => {
-  assert.match(app, /<QuickJump items=\{navItems\.filter\(item=>alwaysNav\.includes\(item\.href\)\|\|allowedNav\[portalRole\]\?\.includes\(item\.href\)\)/);
-  assert.match(jump, /e\.ctrlKey \|\| e\.metaKey/);
-  assert.match(jump, /role="dialog" aria-modal="true"/);
+  assert.match(app, /const visibleNav = navItems\.filter\(\(\{ href \}\) => alwaysNav\.includes\(href\) \|\| allowedPages\.includes\(href\)\)/);
+  assert.match(app, /<QuickJump items=\{visibleNav\}/);
+  assert.match(jump, /event\.ctrlKey \|\| event\.metaKey/);
+  assert.match(jump, /dialog\.current\.showModal\(\)/);
 });
 
 test("the celebration respects reduced motion and is hidden from screen readers", () => {

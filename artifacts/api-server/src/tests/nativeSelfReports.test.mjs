@@ -6,7 +6,7 @@ const read = p => readFileSync(p, "utf8");
 test("self report endpoint uses authenticated learner ID and draft status", () => {
   const route = read("artifacts/api-server/src/routes/reportCards.ts");
   assert.match(route,/router\.get\("\/reports\/me"/);
-  assert.match(route,/gather\(org\.data,req\.user\.id,year\.data\)/);
+  assert.match(route,/gather\(org\.data,req\.user\.id,year\.data,\{includePrivateSupport:true\}\)/);
   assert.match(route,/visibility:"learner_only",status:"draft_preview"/);
   assert.match(route,/Cache-Control","private, no-store"/);
 });

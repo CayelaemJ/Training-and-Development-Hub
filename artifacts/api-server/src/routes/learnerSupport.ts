@@ -28,6 +28,10 @@ import {
   supportStatuses,
   type SupportStatus,
 } from "../lib/supportPolicy";
+import { supportRecommendationsRouter } from "./supportRecommendations";
+import { scheduledSupportEnabled } from "../lib/scheduledSupportScans";
+import { familyPlan, familyUpdatesEnabled } from "../lib/familySupportUpdates";
+import familySupportUpdatesRouter from "./familySupportUpdates";
 const router: IRouter = Router();
 const positive = z.coerce.number().int().positive();
 async function role(org: number, user: string) {
@@ -67,6 +71,8 @@ router.use("/organizations/:orgId/support", (req, res, next) => {
   res.setHeader("Cache-Control", "private, no-store");
   next();
 });
+router.use("/organizations/:orgId/support/recommendations", supportRecommendationsRouter(courseStaff));
+router.use("/organizations/:orgId/support/:ticketId/family-update", familySupportUpdatesRouter);
 router.get("/organizations/:orgId/support", async (req, res) => {
   const org = positive.safeParse(req.params.orgId),
     cursor = z.coerce
@@ -151,6 +157,7 @@ router.get("/organizations/:orgId/support/options", async (req, res) => {
     );
   res.json({
     role: r,
+    dailySupportChecksAvailable: scheduledSupportEnabled() && ["owner", "admin", "teacher", "assessor"].includes(r),
     courses: allowed.filter(
       (c) =>
         ["owner", "admin"].includes(r) ||
@@ -382,7 +389,14 @@ router.get("/organizations/:orgId/support/:ticketId", async (req, res) => {
         )
         .limit(100)
     : [];
-  res.json({ ...item, history, publishedResults, educators });
+  res.json({
+    ...item,
+    canShareFamilyUpdate: familyUpdatesEnabled() && item.staff && Boolean(await familyPlan(db, org.data, id.data, req.user!.id)),
+    origin: item.ticket.requestKey.startsWith("educator-support:") ? "educator_plan" : "learner_request",
+    history,
+    publishedResults,
+    educators,
+  });
 });
 // Only a minimal topic label is sent to the AI; no learner record, question or conversation.
 

@@ -1,4 +1,4 @@
-import { index, integer, pgTable, serial, text, timestamp, uniqueIndex, uuid, varchar } from "drizzle-orm/pg-core";
+import { index, integer, pgTable, serial, text, timestamp, unique, uuid, varchar } from "drizzle-orm/pg-core";
 
 /**
  * Private, opt-in notification queue. Never put recipient email or learner
@@ -20,7 +20,7 @@ export const notificationOutboxTable = pgTable("notification_outbox", {
   updatedAt: timestamp("updated_at", {withTimezone:true}).notNull().defaultNow(),
   sentAt: timestamp("sent_at", {withTimezone:true}),
 }, t => [
-  uniqueIndex("notification_outbox_event_unique").on(t.eventId),
+  unique("notification_outbox_event_id_key").on(t.eventId),
   index("notification_outbox_pending_idx").on(t.status,t.createdAt),
   index("notification_outbox_user_idx").on(t.recipientUserId,t.createdAt),
 ]);

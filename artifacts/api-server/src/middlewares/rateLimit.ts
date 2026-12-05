@@ -41,6 +41,9 @@ function rulesFor(req: Request): RateLimitRule[] {
   if (/\/(?:generate|ai|quiz|written-exam|assessment-paper)(?:s|\/|-|$)/.test(url) || /\/materials\/[1-9]\d*\/ask$/.test(url)) {
     limits.push(["generation", 30, 10 * 60_000]);
   }
+  if (req.method === "POST" && /\/support\/recommendations\/scan\/?$/.test(url)) {
+    limits.push(["support-scan", 20, 60_000]);
+  }
   if (["POST", "PATCH", "PUT", "DELETE"].includes(req.method)) {
     limits.push(["mutations", 90, 60_000]);
   }

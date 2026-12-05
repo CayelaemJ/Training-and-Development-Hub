@@ -1,5 +1,5 @@
 import { Router, type IRouter, type Request, type Response } from "express";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, lt } from "drizzle-orm";
 import { isPlatformSuperadmin } from "../lib/portalAccess";
 import { auditSuperadmin } from "../lib/platformAudit";
 import { z } from "zod/v4";
@@ -85,6 +85,59 @@ router.get("/organizations/:orgId/academic/assessments",async(req,res)=>{
  }
  res.json(rows);
 });
+// Keep this self-service list school-scoped for the country release gate.
+const HOMEWORK_PAGE_SIZE = 15;
+router.get("/organizations/:orgId/academic/my-homework", async (req, res) => {
+  const userId = auth(req, res);
+  if (!userId) return;
+  const org = id.safeParse(req.params.orgId);
+  const before = z.coerce.number().int().positive().optional().safeParse(req.query.before);
+  if (!org.success || !before.success) { res.sendStatus(400); return; }
+
+  const [membership] = await db.select({ role: organizationMembersTable.role })
+    .from(organizationMembersTable)
+    .where(and(
+      eq(organizationMembersTable.organizationId, org.data),
+      eq(organizationMembersTable.userId, userId),
+      eq(organizationMembersTable.role, "learner"),
+    )).limit(1);
+  if (!membership) { res.sendStatus(403); return; }
+
+  const homework = await db.select({
+    id: academicAssessmentsTable.id,
+    title: academicAssessmentsTable.title,
+    category: academicAssessmentsTable.category,
+    instructions: academicAssessmentsTable.instructions,
+    dueAt: academicAssessmentsTable.dueAt,
+    subject: academicCoursesTable.name,
+    term: academicPeriodsTable.name,
+    year: academicPeriodsTable.year,
+  }).from(courseEnrollmentsTable)
+    .innerJoin(academicCoursesTable, and(
+      eq(academicCoursesTable.id, courseEnrollmentsTable.courseId),
+      eq(academicCoursesTable.organizationId, org.data),
+    ))
+    .innerJoin(academicAssessmentsTable, and(
+      eq(academicAssessmentsTable.courseId, academicCoursesTable.id),
+      eq(academicAssessmentsTable.organizationId, org.data),
+    ))
+    .innerJoin(academicPeriodsTable, and(
+      eq(academicPeriodsTable.id, academicAssessmentsTable.periodId),
+      eq(academicPeriodsTable.organizationId, org.data),
+    ))
+    .where(and(
+      eq(courseEnrollmentsTable.userId, userId),
+      inArray(academicAssessmentsTable.category, ["assignment", "project"]),
+      before.data === undefined ? undefined : lt(academicAssessmentsTable.id, before.data),
+    ))
+    .orderBy(desc(academicAssessmentsTable.id))
+    .limit(HOMEWORK_PAGE_SIZE + 1);
+
+  const items = homework.slice(0, HOMEWORK_PAGE_SIZE);
+  res.setHeader("Cache-Control", "private, no-store");
+  res.json({ items, nextBefore: homework.length > HOMEWORK_PAGE_SIZE ? items.at(-1)?.id ?? null : null });
+});
+
 async function allowedRole(orgId:number,userId:string,roles:MemberRole[]){
  const [row]=await db.select({role:organizationMembersTable.role}).from(organizationMembersTable).where(and(eq(organizationMembersTable.organizationId,orgId),eq(organizationMembersTable.userId,userId))).limit(1);
  return isPlatformSuperadmin(userId)||!!row&&roles.includes(row.role as MemberRole);

@@ -39,7 +39,7 @@ import kotlinx.coroutines.launch
 // Jetpack Compose native screen; no WebView or embedded web application.
 // Learner resources come from CABO's permission-filtered existing endpoints.
 class MainActivity : ComponentActivity() {
-    private val api by lazy { NativeApi(this) }
+    private val api by lazy { NativeApi(this, ::onSessionExpired) }
     private val offlineDemoBuild = BuildConfig.BUILD_TYPE == "demo"
     private var demoActive by mutableStateOf(false)
     /** Section asked for by a shortcut or voice assistant; consumed by NativeHome. */
@@ -60,6 +60,7 @@ class MainActivity : ComponentActivity() {
     private var supportMessage by mutableStateOf<String?>(null)
     private var selectedQuiz by mutableStateOf<QuizSummary?>(null)
     private var selectedWrittenExams by mutableStateOf(false)
+    private var selectedSchoolWrittenWork by mutableStateOf(false)
     private var selectedLearnerPassport by mutableStateOf(false)
     private var selectedAdmissions by mutableStateOf(false)
     private var selectedTutor by mutableStateOf(false)
@@ -255,14 +256,30 @@ class MainActivity : ComponentActivity() {
                                 loadDashboard()
                             },
                             createExam = { managerCreatingExam = true },
+                            openLearnerWork = if (!demoActive && screen?.portal?.role == "learner") ({
+                                selectedWrittenExams = false
+                                selectedSchoolWrittenWork = true
+                            }) else null,
                             close = { selectedWrittenExams = false }
+                        )
+                    selectedSchoolWrittenWork && !demoActive && screen?.portal?.role == "learner" ->
+                        NativeSchoolWrittenWorkScreen(
+                            loadSchools = api::fetchWrittenWorkSchools,
+                            loadPage = api::fetchSchoolWrittenWork,
+                            loadAssignment = api::fetchSchoolWrittenAssignment,
+                            submit = api::submitSchoolWrittenWork,
+                            openPractice = if (screen?.canManageExamAssignments != true) ({
+                                selectedWrittenExams = true
+                                selectedSchoolWrittenWork = false
+                            }) else null,
+                            close = { selectedSchoolWrittenWork = false }
                         )
                     selectedWrittenExams -> NativeWrittenExamScreen(
                         materials = screen?.materialEntries.orEmpty(), exams = screen?.writtenExams.orEmpty(),
                         assignments = if (demoActive && screen?.portal?.role == "learner")
                             listOf(WrittenExamAssignment(73032, 73031, "Demo fractions check", 73001,
                                 "Cabo Learning School", null))
-                        else screen?.writtenAssignments.orEmpty(),
+                        else emptyList(),
                         generate = { materialId, count, difficulty ->
                             if (demoActive) WrittenExam(73031, "CABO demo · ${screen?.materialEntries?.firstOrNull { it.id == materialId }?.title ?: "Study material"}", difficulty,
                                 List(count) { index -> WrittenExamQuestion(
@@ -275,10 +292,10 @@ class MainActivity : ComponentActivity() {
                             if (demoActive) throw IllegalStateException("Select a demo exam above.")
                             else api.fetchWrittenExam(examId)
                         },
-                        openAssignment = { assignmentId ->
-                            if (demoActive) WrittenExam(73031, "CABO demo · Fractions check", "beginner",
+                        openAssignment = {
+                            check(demoActive)
+                            WrittenExam(73031, "CABO demo · Fractions check", "beginner",
                                 listOf(WrittenExamQuestion("Explain one key idea from your study material.", "short_answer", 5)))
-                            else api.fetchAssignedWrittenExam(assignmentId)
                         },
                         submit = { examId, assignmentId, answers ->
                             if (demoActive) {
@@ -443,8 +460,10 @@ class MainActivity : ComponentActivity() {
                                             writtenExams = resources.exams)
                                     }
                                     catch (_: Exception) { status = "Exam workspace could not be loaded. Check your connection and try again." }
-                                    finally { busy = false; selectedWrittenExams = true }
+                                    finally { busy = false; selectedWrittenExams = screen != null }
                                 }
+                            } else if (!demoActive && screen?.portal?.role == "learner") {
+                                selectedSchoolWrittenWork = true
                             } else selectedWrittenExams = true
                         },
                         openPassport = { openLearnerPassport() },
@@ -479,6 +498,25 @@ class MainActivity : ComponentActivity() {
         setIntent(intent)
         shortcutSection(intent)?.let { requestedSection = it }
         if (intent.data?.scheme == "cabo-learninghub-android" && intent.data?.host == "auth") handleCallback(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        if (!offlineDemoBuild && !demoActive &&
+            (screen != null || supportDrafts.isNotEmpty() || supportCourseOptions.isNotEmpty()) &&
+            !api.hasSession()) {
+            clearPrivateScreen()
+            status = "Session expired. Sign in again."
+        }
+    }
+
+    private fun onSessionExpired() {
+        runOnUiThread {
+            if (!demoActive && !api.hasSession()) {
+                clearPrivateScreen()
+                status = "Session expired. Sign in again."
+            }
+        }
     }
 
     private fun startSignIn() {
@@ -1262,26 +1300,51 @@ class MainActivity : ComponentActivity() {
             return
         }
         busy = true
+        val connected = !demoActive
+        clearPrivateScreen()
+        status = "Signed out on this device."
         lifecycleScope.launch {
-            if (!demoActive) {
-                api.clearSupportDrafts()
-                api.signOut()
+            try {
+                if (connected) api.signOut()
+            } finally {
+                busy = false
             }
-            resetTutor()
-            supportDrafts = emptyList()
-            supportCourseOptions = emptyList()
-            selectedSupportDraft = null
-            closeStudy()
-            demoActive = false
-            selectedSupportTicket = null
-            creatingSupportRequest = false
-            selectedAdmissions = false
-            supportTicket = null
-            supportGuidance = null
-            screen = null
-            status = "Signed out on this device."
-            busy = false
         }
+    }
+
+    private fun clearPrivateScreen() {
+        resetTutor()
+        studyBusy = false
+        closeStudy()
+        closeLearnerPassport()
+        closeEducationCommand()
+        closeSchoolIntelligence()
+        closeSchoolProgression()
+        selectedUploadUri = null
+        selectedUploadFileName = ""
+        selectedUploadTitle = ""
+        materialUploadMessage = null
+        selectedWrittenExams = false
+        selectedSchoolWrittenWork = false
+        managerCreatingExam = false
+        selectedAdmissions = false
+        selectedTutor = false
+        selectedDevelopmentPlan = false
+        supportDrafts = emptyList()
+        supportCourseOptions = emptyList()
+        selectedSupportDraft = null
+        selectedSupportTicket = null
+        creatingSupportRequest = false
+        supportTicket = null
+        supportReply = ""
+        supportTriageReason = "Reviewed by the assigned educator."
+        supportGuidance = null
+        supportMessage = null
+        supportFormMessage = null
+        testPassword = ""
+        requestedSection = null
+        demoActive = false
+        screen = null
     }
 
     private fun suggestedReply(draft: SupportGuidanceDraft?): String {
@@ -2357,7 +2420,11 @@ private fun RoleContent(
                     item {
                         OutlinedButton(onClick = openWrittenExams, enabled = !busy,
                             modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                            Text(if (data.canManageExamAssignments) "Manage written exam assignments" else "Create or take a written exam")
+                            Text(when {
+                                data.canManageExamAssignments -> "Manage written exam assignments"
+                                role == "learner" && !demoActive -> "Open my written exams"
+                                else -> "Create or take a written exam"
+                            })
                         }
                     }
                     if (data.writtenExams.isNotEmpty()) {

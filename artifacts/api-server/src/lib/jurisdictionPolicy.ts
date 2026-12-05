@@ -31,11 +31,11 @@ export type PrivacyRegime = {
   regulator: { name: string; url: string };
   /** Anyone younger than this is a child. */
   childUnderAge: Rule<number>;
-  /** Age from which a child may consent alone to an online service offered directly to them; null = never alone. */
+  /** Threshold for a statutory self-consent exception, subject to service scope and verification. */
   childSelfConsentAge: Rule<number | null>;
   /** Hours from awareness of a qualifying breach to notifying the regulator. */
   breachRegulatorHours: Rule<number>;
-  /** Days to answer a data-subject request (access, correction, deletion). */
+  /** CABO response target, subject to any earlier statutory deadline. */
   subjectRequestDays: Rule<number>;
   /** Whether a transfer out of the country needs a retained local copy (counsel to confirm scope). */
   localCopyOnTransfer: Rule<boolean>;
@@ -54,7 +54,7 @@ export const REGIMES: Readonly<Record<CountryCode, PrivacyRegime>> = {
     law: "Protection of Personal Information Act 4 of 2013 (POPIA)",
     regulator: { name: "Information Regulator (South Africa)", url: "https://inforegulator.org.za/" },
     childUnderAge: { value: 18, basis: "POPIA s 1 (definition of child); Children's Act 38 of 2005", kind: "statutory" },
-    childSelfConsentAge: { value: null, basis: "POPIA ss 34-35: a competent person consents for a child", kind: "statutory" },
+    childSelfConsentAge: { value: null, basis: "POPIA ss 34–35: where consent is the exception relied on, consent must come from a competent person", kind: "statutory" },
     breachRegulatorHours: { value: 72, basis: "POPIA s 22 requires notice 'as soon as reasonably possible'; 72 hours is CABO's internal ceiling", kind: "internal" },
     subjectRequestDays: { value: 30, basis: "PAIA request period of 30 days used as CABO's target for POPIA s 23 access", kind: "internal" },
     localCopyOnTransfer: { value: false, basis: "POPIA s 72 governs transfers; no local-copy rule", kind: "statutory" },
@@ -65,13 +65,13 @@ export const REGIMES: Readonly<Record<CountryCode, PrivacyRegime>> = {
     code: "BW",
     country: "Botswana",
     law: "Data Protection Act 18 of 2024 (in force 14 January 2025)",
-    // Official Commission website not yet verified; link the Act text instead.
-    regulator: { name: "Information and Data Protection Commission (Botswana)", url: "https://botswanalaws.com/consolidated-statutes/principle-legislation/data-protection" },
+    // The Attorney General's Chambers publishes the Act establishing the Commission's mandate.
+    regulator: { name: "Information and Data Protection Commission (Botswana)", url: "https://elaws.gov.bw/PDF/Bulletin/2024Actpdf/018.pdf" },
     childUnderAge: { value: 18, basis: "DPA 2024 adopts the Children's Act 2009 definition", kind: "statutory" },
-    childSelfConsentAge: { value: 16, basis: "DPA 2024 s 29: a child of 16 may consent for information-society services", kind: "statutory" },
-    breachRegulatorHours: { value: 72, basis: "DPA 2024: notify the Commission where feasible within 72 hours of awareness", kind: "statutory" },
-    subjectRequestDays: { value: 30, basis: "CABO target pending counsel's reading of DPA 2024 Part VIII", kind: "internal" },
-    localCopyOnTransfer: { value: true, basis: "DPA 2024 s 74 (scope to be confirmed by Botswana counsel)", kind: "statutory" },
+    childSelfConsentAge: { value: 16, basis: "DPA 2024 s 29: self-consent for an information-society service must follow the prescribed manner", kind: "statutory" },
+    breachRegulatorHours: { value: 72, basis: "DPA 2024 s 63: controllers notify the Commission without undue delay and within 72 hours where feasible for qualifying breaches", kind: "statutory" },
+    subjectRequestDays: { value: 30, basis: "CABO internal target. DPA 2024 s 38 requires action without undue delay and within one calendar month or a shorter Commission deadline, subject to Commission-approved extensions", kind: "internal" },
+    localCopyOnTransfer: { value: true, basis: "DPA 2024 s 74: for transfers from a controller or processor in Botswana, a copy remains in Botswana for the processing period (deployment applicability to be confirmed)", kind: "statutory" },
     chatRetentionDays: { value: 365, basis: "DPA 2024 storage limitation; one school year is CABO's default", kind: "internal" },
     rights: ["access", "rectification", "erasure", "restriction", "portability", "objection to automated decisions", "complaint to the Commission"],
   },
@@ -79,7 +79,7 @@ export const REGIMES: Readonly<Record<CountryCode, PrivacyRegime>> = {
 
 function stricter<T>(a: Rule<T>, b: Rule<T>, pick: (x: T, y: T) => T): Rule<T> {
   const value = pick(a.value, b.value);
-  return { value, basis: `Strictest of South Africa and Botswana until the school records its country (${SOURCE_MATRIX})`, kind: a.kind === "statutory" || b.kind === "statutory" ? "statutory" : "internal" };
+  return { value, basis: `CABO's conservative default until the school records its country (${SOURCE_MATRIX})`, kind: "internal" };
 }
 
 /** Applies while a school has no recorded country: never weaker than either regime. */
@@ -124,14 +124,19 @@ export function addHours(start: Date, hours: number): Date {
 }
 
 /**
- * Whether a child may consent alone under this regime. Returns false when the
- * age is unknown: without a verified age, a guardian consents.
+ * Evaluate self-consent using verified age and, for a child, a verified
+ * exception. A school membership or user assertion is insufficient evidence.
  */
-export function childMayConsentAlone(regime: PrivacyRegime, age: number | null): boolean {
-  if (age === null || !Number.isFinite(age)) return false;
-  if (age >= regime.childUnderAge.value) return true;
+export function childMayConsentAlone(
+  regime: PrivacyRegime,
+  verifiedAge: number | null,
+  exception?: { informationSocietyService: boolean; prescribedMannerVerified: boolean },
+): boolean {
+  if (verifiedAge === null || !Number.isInteger(verifiedAge) || verifiedAge < 0) return false;
+  if (verifiedAge >= regime.childUnderAge.value) return true;
   const self = regime.childSelfConsentAge.value;
-  return self !== null && age >= self;
+  return self !== null && verifiedAge >= self &&
+    exception?.informationSocietyService === true && exception.prescribedMannerVerified;
 }
 
 /** Public, display-safe summary of a regime. */
