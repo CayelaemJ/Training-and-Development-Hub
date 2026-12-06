@@ -20,6 +20,19 @@ python3 scripts/qa/verify-release-candidate.py /path/to/candidate-checkout \
 unzip /path/to/cabo-web-api-candidate.zip -d /path/to/candidate-checkout/artifacts
 ```
 
+## Hosted synthetic candidate
+
+The [RC1 preview](https://cabo-learning-hub-synthetic-rc1.onrender.com) is the free Frankfurt service `cabo-learning-hub-synthetic-rc1`. Its branch is pinned to the verified checkout and auto-deploy is off. It refuses an injected database connection and starts PostgreSQL on a private Unix socket. The baseline and reviewed migrations initialise a fresh database. Only fictional fixtures and test sign-ins are enabled. Restarting the preview clears the database, including any changes made while testing. Use Render's Suspend action on this service when the review ends.
+
+To run the hosted smoke check, provide the test password in a private file containing the password alone. Keep it outside the repository.
+
+```sh
+CABO_QA_SYNTHETIC_ONLY=true CABO_QA_TEST_PASSWORD_FILE=/path/to/private-password-file \
+  node scripts/qa/check-cabo-synthetic-release.mjs
+```
+
+The test creates and revokes two synthetic sessions. It confirms their membership lists stay separate and that an institution without clearance remains gated. The preview does not provide any live school clearance or managed database recovery evidence.
+
 ## Daily early-support checks
 
 Apply `20261205_scheduled_support_scans` before enabling `CABO_SCHEDULED_SUPPORT_SCANS_ENABLED=true`. The worker also requires `ENABLE_LEARNER_SUCCESS_LOOP=true` and `CABO_COUNTRY_PILOT_ENFORCEMENT=true` because automated recommendations use the country clearance gate. Each school manager separately opts a class and academic year in after a term has been dated and clearance approved. A worker tick runs each minute and processes at most eight pages of 50 learners. A complete class is eligible again after 24 hours. An interrupted page resumes from its stored position.
