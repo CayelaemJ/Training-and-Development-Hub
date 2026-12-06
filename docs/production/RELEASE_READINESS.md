@@ -4,6 +4,14 @@ This branch is a candidate for synthetic weekend testing. Production release app
 
 See [SOC 2 readiness](SOC2_READINESS.md) for proposed examination scope, engineering evidence and operating controls pending independent review.
 
+## 6 December synthetic release candidate
+
+- `cabo-synthetic-20261206-rc1` points to verified checkout `d7438ef5e23f50402996b3b15382911980ebcf58`. Its source tree matches PR head `baad9f1`. The [Verify training hub run](https://github.com/CayelaemJ/Training-and-Development-Hub/actions/runs/47499379853) holds the API and web candidate and its evidence archive. The archive is available through 12 December.
+- Six GitHub workflows and three CircleCI checks passed on that head. Snyk remained in error after its private-test quota was exhausted. There is no independent PR approval on record.
+- Both downloaded archives matched their published SHA-256 digests. All 76 build files, the frozen lockfile and all 30 reviewed migrations matched the CI manifest.
+- A new private PostgreSQL 17.12 cluster received the baseline and the 30 reviewed migrations. A cleanly stopped cluster was archived and restored to a separate directory. The restored database returned all 30 migration ledger checksums and the synthetic school and privacy request. The downloaded candidate passed liveness, feature-aware readiness, byte-for-byte web entry and static asset checks, and anonymous access denial. The local cold backup through API checks took two seconds. This does not establish cloud recovery time, restore readiness for managed backups or production data isolation.
+- Render's existing synthetic preview returned healthy and ready on its older deployed revision. The candidate tag did not change either Render service. The available deploy operation cannot select the candidate git commit on that preview. Live Render deployment, approvals and independent SOC 2 attestation remain open.
+
 ## Implemented on the sprint branch
 
 - Current school membership and assignments govern safeguarding access. Staff and learner class messages are screened. A held staff message requires independent release. Reporting and safeguarding case creation persist together. Private photo access tracks approved image revisions and current guardian-school verification.

@@ -12,7 +12,13 @@ Render remains the existing API and web origin. The Cloudflare container is a ga
 6. For Cloudflare, verify the canonical hostname, database secret, `CABO_LEARNING_OIDC_CLIENT_ID`, `CABO_LEARNING_OIDC_ISSUER_URL`, provider MFA claims, tenant isolation and child-data governance. The candidate forces backend MFA and country-level release enforcement after cutover. For queues and object storage, use the documented staged R2, QStash and notification-outbox paths. Test retry, duplicate delivery, dead letters and alert notification with synthetic jobs. See [Infrastructure operations](../INFRA_OPERATIONS_RUNBOOK.md).
 7. Confirm service alert delivery, DB pool configuration, graceful drain, backup ownership and cost alerts against the environment’s approved resources. Redis readiness and shared limiting are required before running multiple API replicas. Set no provider approval unless independently verified. See [RAG and AI operation](RAG_EVALUATION.md).
 
-The successful **Verify training hub** run publishes `cabo-web-api-candidate` for seven days. It contains the built API and web outputs used by the browser checks. For a test rehearsal, use the checkout SHA from `cabo-release-evidence`, install its frozen workspace dependencies, and extract the candidate at the checkout root. Keep the DB and identity configuration in the isolated environment. This archive has no deploy credentials, database or signed native installers.
+The successful **Verify training hub** run publishes `cabo-web-api-candidate` for seven days. It contains the built API and web outputs from the verified checkout. Check out the manifest SHA in an empty worktree, verify the archives, install the frozen workspace dependencies and extract the candidate into the worktree's **`artifacts/`** directory. The ZIP paths start with `api-server/` and `training-platform/`. Keep the DB and identity configuration in the isolated environment. This archive has no deploy credentials, database or signed native installers.
+
+```sh
+python3 scripts/qa/verify-release-candidate.py /path/to/candidate-checkout \
+  /path/to/cabo-release-evidence.zip /path/to/cabo-web-api-candidate.zip
+unzip /path/to/cabo-web-api-candidate.zip -d /path/to/candidate-checkout/artifacts
+```
 
 ## Daily early-support checks
 
