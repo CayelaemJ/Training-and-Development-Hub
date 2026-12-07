@@ -1205,7 +1205,14 @@ public sealed partial class NativeLearningService : IDisposable
     {
         var result = new List<IReadOnlyList<string>>();
         JsonDocument children;
-        try { children = await GetAsync("api/guardian/children", cancellation).ConfigureAwait(false); }
+        try
+        {
+            try { children = await GetAsync("api/guardian/verified-children", cancellation).ConfigureAwait(false); }
+            catch (NativeApiException error) when (error.Status == HttpStatusCode.NotFound)
+            {
+                children = await GetAsync("api/guardian/children", cancellation).ConfigureAwait(false);
+            }
+        }
         catch (UnauthorizedAccessException) { throw; }
         catch (Exception) when (!cancellation.IsCancellationRequested) { return result; } // optional section
         using (children)
@@ -1226,7 +1233,11 @@ public sealed partial class NativeLearningService : IDisposable
                     using var progress = await GetAsync(
                         $"api/guardian/progress/{Uri.EscapeDataString(learnerId)}?organizationId={organizationId}&year={academicYear}",
                         cancellation).ConfigureAwait(false);
-                    var lines = NativeChildProgress.Format(progress.RootElement);
+                    var row = progress.RootElement;
+                    if (NativeJson.Str(row, "learnerId", 160) != learnerId ||
+                        NativeJson.Int(row, "organizationId") != organizationId ||
+                        NativeJson.Int(row, "year") != academicYear) continue;
+                    var lines = NativeChildProgress.Format(row);
                     if (lines.Count > 0) result.Add(lines);
                 }
                 catch (UnauthorizedAccessException) { throw; }

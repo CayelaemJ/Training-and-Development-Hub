@@ -725,8 +725,13 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
                    let decodedPreferences = try? JSONDecoder().decode(NativeNotificationPreferences.self, from: preferenceData) {
                     nextNotificationPreferences = decodedPreferences
                 }
-                let parentData = try await request("api/native/mobile/parent")
-                let parent = try JSONSerialization.jsonObject(with: parentData) as? [String: Any] ?? [:]
+                let parent: [String: Any]
+                do {
+                    let data = try await request("api/native/mobile/parent")
+                    parent = try JSONSerialization.jsonObject(with: data) as? [String: Any] ?? [:]
+                } catch let error as NSError where error.domain == "CABO" && error.code == 409 {
+                    parent = ["guidance": "Child progress is available after your school verifies your guardian link. Contact the school about invitations."]
+                }
                 nextGuidance = parent["guidance"] as? String ?? ""
                 nextGuardians = (parent["relationships"] as? [[String: Any]] ?? []).compactMap { item in
                     guard let id = item["invitationId"] as? Int,
@@ -746,7 +751,16 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
                     if keychainToken() == nil { throw error }
                     nextGuardianReportNotice = "Verified academic reports are unavailable. Check your connection or ask the school."
                 }
-                if let childrenData = try? await request("api/guardian/children"),
+                let childrenData: Data?
+                do {
+                    childrenData = try await request("api/guardian/verified-children")
+                } catch let error as NSError where error.domain == "CABO" && error.code == 404 {
+                    childrenData = try? await request("api/guardian/children")
+                } catch {
+                    if keychainToken() == nil { throw error }
+                    childrenData = nil
+                }
+                if let childrenData,
                    let children = try? JSONDecoder().decode([NativeChildSummary].self, from: childrenData) {
                     let safe = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-._~")
                     for child in children.prefix(6) {
@@ -755,7 +769,9 @@ final class NativeSession: NSObject, ObservableObject, ASWebAuthenticationPresen
                               let learnerPath = child.learnerId.addingPercentEncoding(withAllowedCharacters: safe),
                               !learnerPath.isEmpty else { continue }
                         if let data = try? await request("api/guardian/progress/\(learnerPath)?organizationId=\(child.organizationId)&year=\(child.academicYear)"),
-                           let progress = NativeChildProgress.decodeVerified(data) {
+                           let progress = NativeChildProgress.decodeVerified(data),
+                           progress.learnerId == child.learnerId,
+                           progress.organizationId == child.organizationId, progress.year == child.academicYear {
                             nextChildProgress.append(progress)
                         }
                     }

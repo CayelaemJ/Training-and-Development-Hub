@@ -9,6 +9,50 @@ using System.Threading.Tasks;
 
 namespace CABO.Native.Tests;
 
+public class GuardianProgressTests
+{
+    [Theory]
+    [InlineData(12, true)]
+    [InlineData(13, false)]
+    public async Task VerifiedSchoolProgressOnlyDisplaysMatchingFamilyUpdates(int responseSchool, bool showsUpdate)
+    {
+        var handler = new StubHandler(request => request.Uri.PathAndQuery switch
+        {
+            "/api/guardian/verified-children" => StubHandler.Json("""[{"learnerId":"fictional","organizationId":12,"academicYear":2026}]"""),
+            "/api/guardian/progress/fictional?organizationId=12&year=2026" => StubHandler.Json($$"""
+                {"visibility":"verified_guardian","learnerId":"fictional","organizationId":{{responseSchool}},"year":2026,
+                 "familyUpdates":[{"message":"Practise fractions together this week.","publishedAt":"2026-05-01T09:00:00.000Z",
+                 "privateNote":"Private review evidence"},{"message":123}]}
+                """),
+            _ => StubHandler.Status(HttpStatusCode.BadRequest),
+        });
+        using var service = Fixtures.Service(handler);
+        var cards = await service.GuardianChildProgressAsync(CancellationToken.None);
+        Assert.Equal(2, handler.Requests.Count);
+        if (showsUpdate)
+        {
+            var lines = Assert.Single(cards);
+            Assert.Contains("Support updates from school", lines);
+            Assert.Contains("Practise fractions together this week.", lines);
+            Assert.DoesNotContain("Private review evidence", lines);
+        }
+        else Assert.Empty(cards);
+    }
+
+    [Theory]
+    [InlineData(HttpStatusCode.NotFound, 2)]
+    [InlineData(HttpStatusCode.Conflict, 1)]
+    public async Task LegacyDiscoveryIsOnlyUsedWhenTheNewEndpointDoesNotExist(HttpStatusCode status, int calls)
+    {
+        var handler = new StubHandler(request => request.Uri.AbsolutePath == "/api/guardian/verified-children"
+            ? StubHandler.Status(status)
+            : StubHandler.Json("[]"));
+        using var service = Fixtures.Service(handler);
+        Assert.Empty(await service.GuardianChildProgressAsync(CancellationToken.None));
+        Assert.Equal(calls, handler.Requests.Count);
+    }
+}
+
 public class AuthenticationAndTransportTests
 {
     private static readonly string OtherToken = new('b', 64);

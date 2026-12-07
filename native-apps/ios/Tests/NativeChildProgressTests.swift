@@ -36,6 +36,21 @@ final class NativeChildProgressTests: XCTestCase {
         XCTAssertNil(NativeChildProgress.decodeVerified(Data("{}".utf8)))
     }
 
+    func testDecodesOnlyUniquePublishedFamilyMessagesAndCanReadPreviousServerResponses() throws {
+        XCTAssertTrue(try XCTUnwrap(NativeChildProgress.decodeVerified(sample())).schoolUpdates.isEmpty)
+        var body = try XCTUnwrap(JSONSerialization.jsonObject(with: sample()) as? [String: Any])
+        let notice: [String: Any] = [
+            "id": 4, "message": "Practise fractions together this week.",
+            "publishedAt": "2026-05-01T09:00:00.000Z", "privateNote": "Private review evidence"
+        ]
+        body["familyUpdates"] = [notice, notice, ["id": 5, "message": " ", "publishedAt": ""]]
+        let json = try JSONSerialization.data(withJSONObject: body)
+        let update = try XCTUnwrap(NativeChildProgress.decodeVerified(json)?.schoolUpdates.first)
+        XCTAssertEqual(NativeChildProgress.decodeVerified(json)?.schoolUpdates.count, 1)
+        XCTAssertEqual(update.message, "Practise fractions together this week.")
+        XCTAssertNotNil(update.date)
+    }
+
     func testUnknownOutlookFallsBackAndLabelsAreParentFriendly() throws {
         let progress = try XCTUnwrap(NativeChildProgress.decodeVerified(sample(status: "excellent")))
         XCTAssertEqual(progress.outlook.status, "not_enough_data")

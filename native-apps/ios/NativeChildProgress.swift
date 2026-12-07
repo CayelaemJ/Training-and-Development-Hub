@@ -93,6 +93,14 @@ struct NativeChildProgressResult: Decodable, Identifiable {
 
 struct NativeChildProgressMethod: Decodable { let notAPrediction: String }
 
+struct NativeChildFamilyUpdate: Decodable, Identifiable {
+    let id: Int
+    let message: String
+    let publishedAt: String
+
+    var date: Date? { try? Date.ISO8601FormatStyle(includingFractionalSeconds: true).parse(publishedAt) }
+}
+
 struct NativeChildProgress: Decodable, Identifiable {
     let learnerId: String
     let learnerName: String
@@ -108,7 +116,17 @@ struct NativeChildProgress: Decodable, Identifiable {
     let attendance: NativeChildProgressAttendance
     let recentResults: [NativeChildProgressResult]
     let method: NativeChildProgressMethod
+    private let familyUpdates: [NativeChildFamilyUpdate]?
     var id: String { learnerId + ":" + String(organizationId) }
+
+    var schoolUpdates: [NativeChildFamilyUpdate] {
+        var seen = Set<Int>()
+        return (familyUpdates ?? []).prefix(8).filter { update in
+            update.id > 0 && update.message.utf16.count <= 500 &&
+                !update.message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+                seen.insert(update.id).inserted
+        }
+    }
 
     static func knownOutlook(_ value: String?) -> String {
         ["on_track", "watch", "needs_support", "not_enough_data"].contains(value ?? "") ? value! : "not_enough_data"
@@ -175,6 +193,18 @@ struct NativeChildProgressCard: View {
             Text(progress.learnerName).font(.title3.bold()).accessibilityAddTraits(.isHeader)
             Text([progress.organization, progress.grade, String(progress.year)].filter { !$0.isEmpty }.joined(separator: " · "))
                 .font(.subheadline).foregroundColor(.secondary)
+            if !progress.schoolUpdates.isEmpty {
+                Text("Support updates from school").font(.headline).accessibilityAddTraits(.isHeader)
+                ForEach(progress.schoolUpdates) { update in
+                    VStack(alignment: .leading, spacing: 2) {
+                        if let date = update.date {
+                            Text(date.formatted(date: .abbreviated, time: .omitted))
+                                .font(.caption).foregroundColor(.secondary)
+                        }
+                        Text(update.message).font(.subheadline)
+                    }
+                }
+            }
             Text("Outlook: \(NativeChildProgress.outlookLabel(progress.outlook.status))")
                 .font(.headline).foregroundColor(NativeChildProgress.color(progress.outlook.status))
             ForEach(progress.outlook.reasons, id: \.self) { Text("• \($0)").font(.subheadline) }

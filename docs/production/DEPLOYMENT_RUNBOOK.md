@@ -41,7 +41,7 @@ Disable `CABO_SCHEDULED_SUPPORT_SCANS_ENABLED` to stop the worker on all replica
 
 ## Family updates
 
-Apply `20261205_family_support_updates` before enabling `CABO_GUARDIAN_SUPPORT_NOTICES_ENABLED=true` together with the existing learner support and country enforcement switches. The institution must authorise this specific guardian disclosure before live rollout. Use Learner Success to share a purpose-written message for a reviewed plan. Verified recipients open their child's progress on the web. When rolling back, disable the family update switch and preserve the stored audit and recipient rows. Keep a report API version that filters private support from historical guardian views.
+Apply `20261205_family_support_updates` before enabling `CABO_GUARDIAN_SUPPORT_NOTICES_ENABLED=true` together with the existing learner support and country enforcement switches. The institution must authorise this specific guardian disclosure before live rollout. Use Learner Success to share a purpose-written message for a reviewed plan. Verified recipients open their child's progress on the web or in the updated Android, iOS or Windows client. Rehearse publication, replacement, withdrawal and guardian access revocation using a cleared fictional school and two fictional accounts. Refresh the child's progress after each change. When rolling back, disable the family update switch and preserve the stored audit and recipient rows. Keep a report API version that filters private support from historical guardian views.
 
 ## Rollback
 

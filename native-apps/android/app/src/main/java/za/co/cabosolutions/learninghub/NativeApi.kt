@@ -537,6 +537,8 @@ internal class NativeApi(private val context: Context, private val onSessionExpi
         } catch (_: Exception) { "Native sign-in could not complete. Please try again." }
     }
 
+    private class HttpFailure(val status: Int) : IllegalStateException("CABO API HTTP $status")
+
     private fun validateResponse(status: Int, token: String?) {
         if (token != null) {
             checkCurrentSession(token)
@@ -545,7 +547,7 @@ internal class NativeApi(private val context: Context, private val onSessionExpi
                 throw IllegalStateException("Session expired")
             }
         }
-        if (status !in 200..299) throw IllegalStateException("CABO API HTTP $status")
+        if (status !in 200..299) throw HttpFailure(status)
     }
 
     private fun request(route: String, body: JSONObject? = null, method: String? = null,
@@ -880,7 +882,12 @@ internal class NativeApi(private val context: Context, private val onSessionExpi
                 }
                 NotificationPreferences(payload.optBoolean("enabled"), payload.optBoolean("optInAvailable"), schools)
             } catch (_: Exception) { NotificationPreferences(false, false, emptyList()) }
-            val response = request("/api/native/mobile/parent", auth = true)
+            val response = try {
+                request("/api/native/mobile/parent", auth = true)
+            } catch (error: HttpFailure) {
+                if (error.status != 409) throw error
+                JSONObject().put("guidance", "Child progress is available after your school verifies your guardian link. Contact the school about invitations.")
+            }
             val arr = response.optJSONArray("relationships") ?: JSONArray()
             val relationships = (0 until arr.length()).mapNotNull { i ->
                 val item = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -934,7 +941,12 @@ internal class NativeApi(private val context: Context, private val onSessionExpi
                 }
             }.distinctBy { it.key }.take(100)
             val childProgress = try {
-                val children = getArray("/api/guardian/children")
+                val children = try {
+                    getArray("/api/guardian/verified-children")
+                } catch (error: HttpFailure) {
+                    if (error.status != 404) throw error
+                    getArray("/api/guardian/children")
+                }
                 (0 until minOf(children.length(), 6)).mapNotNull { i ->
                     val child = children.optJSONObject(i) ?: return@mapNotNull null
                     val learnerId = child.optString("learnerId").trim()
@@ -943,7 +955,9 @@ internal class NativeApi(private val context: Context, private val onSessionExpi
                     if (learnerId.isEmpty() || learnerId.length > 160 || organizationId <= 0 || year !in 2020..2200) return@mapNotNull null
                     try {
                         parseChildProgress(request(
-                            "/api/guardian/progress/${Uri.encode(learnerId)}?organizationId=$organizationId&year=$year", auth = true))
+                            "/api/guardian/progress/${Uri.encode(learnerId)}?organizationId=$organizationId&year=$year",
+                            auth = true,
+                        ))?.takeIf { it.learnerId == learnerId && it.organizationId == organizationId && it.year == year }
                     } catch (error: Exception) {
                         if (!hasSession()) throw error
                         null

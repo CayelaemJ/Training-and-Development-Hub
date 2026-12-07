@@ -86,6 +86,17 @@ public static class NativeChildProgress
         var header = string.Join(" · ", new[] { name.Length > 0 ? name : "Your child", Text(root, "organization", 160), Text(root, "grade", 40), ((int)year).ToString(CultureInfo.InvariantCulture) }.Where(s => s.Length > 0));
         lines.Add(header);
 
+        var updates = Items(root, "familyUpdates", 8)
+            .Select(update => (Message: Text(update, "message", 501), Published: Text(update, "publishedAt", 32)))
+            .Where(update => update.Message.Length is > 0 and <= 500).ToArray();
+        if (updates.Length > 0) lines.Add("Support updates from school");
+        foreach (var update in updates)
+        {
+            if (DateTimeOffset.TryParse(update.Published, CultureInfo.InvariantCulture, DateTimeStyles.None, out var published))
+                lines.Add(published.ToLocalTime().ToString("d", CultureInfo.CurrentCulture));
+            lines.Add(update.Message);
+        }
+
         var outlook = Child(root, "outlook");
         lines.Add("Outlook: " + OutlookLabel(Known(Text(outlook, "status", 30), Outlooks)));
         foreach (var reason in Items(outlook, "reasons", 8))

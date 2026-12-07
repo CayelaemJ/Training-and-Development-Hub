@@ -4,6 +4,7 @@ using Microsoft.UI.Xaml.Controls;
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -16,7 +17,12 @@ public sealed partial class MainWindow
 
     private async Task<IReadOnlyList<UIElement>> RenderFamilyAsync(CancellationToken token)
     {
-        var overview = await service.GuardianOverviewAsync(token);
+        GuardianOverview overview;
+        try { overview = await service.GuardianOverviewAsync(token); }
+        catch (NativeApiException error) when (error.Status == HttpStatusCode.Conflict)
+        {
+            return new UIElement[] { Ui.Body("Open Family reports to see progress from a school that has verified your guardian link. Contact the school about invitations.") };
+        }
         var items = new List<UIElement>();
         if (overview.Guidance.Length > 0) items.Add(Ui.Body(overview.Guidance, secondary: true));
         items.Add(Ui.Notice("How linking works",
@@ -55,9 +61,11 @@ public sealed partial class MainWindow
 
     private async Task<IReadOnlyList<UIElement>> RenderFamilyReportsAsync(CancellationToken token)
     {
-        var data = await service.GuardianReportsAsync(token);
+        GuardianReports? data = null;
+        try { data = await service.GuardianReportsAsync(token); }
+        catch (NativeApiException error) when (error.Status == HttpStatusCode.Conflict) { }
         var items = new List<UIElement>();
-        if (data.Guidance.Length > 0) items.Add(Ui.Body(data.Guidance, secondary: true));
+        if (data is not null && data.Guidance.Length > 0) items.Add(Ui.Body(data.Guidance, secondary: true));
 
         var progress = await service.GuardianChildProgressAsync(token);
         if (progress.Count > 0)
@@ -67,9 +75,10 @@ public sealed partial class MainWindow
             foreach (var lines in progress)
                 items.Add(Ui.Card(lines.Select(line => (UIElement)Ui.Body(line)).ToArray()));
         }
-        if (data.Reports.Count == 0)
+        if (data is null || data.Reports.Count == 0)
         {
-            items.Add(Ui.Empty("No verified progress is available yet. Reports appear once the school has verified your link and published marks."));
+            if (progress.Count == 0)
+                items.Add(Ui.Empty("No verified progress is available yet. Reports appear once the school has verified your link and published marks."));
             return items;
         }
         foreach (var r in data.Reports)
