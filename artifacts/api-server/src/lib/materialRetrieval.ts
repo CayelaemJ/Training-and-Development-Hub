@@ -211,3 +211,35 @@ export function excerptSupportedByPassages(passages: string[], excerpt: string):
     return true;
   });
 }
+
+/** Return verbatim material passages without giving private text to a model. */
+export function findMaterialExcerpts(
+  source: string,
+  question: string,
+  context: LearnerRetrievalContext = null,
+): string[] {
+  const passages = retrieveMaterialPassagesForLearner(source, question, context, {
+    maxPassages: 4,
+    maxContextChars: 4200,
+  });
+  const queryTerms = new Set(terms(question));
+  const broad = BROAD.test(question);
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "sentence" });
+  const scored = passages.flatMap(({ text }) => [...segmenter.segment(text)].map(({ segment }) => {
+    const excerpt = segment.trim();
+    const hits = new Set(terms(excerpt).filter(term => queryTerms.has(term))).size;
+    return { excerpt, hits };
+  }));
+  const seen = new Set<string>();
+  return scored
+    .filter(({ excerpt, hits }) => excerpt.length >= 20 && excerpt.length <= 500 && (hits > 0 || broad))
+    .sort((a, b) => b.hits - a.hits)
+    .filter(({ excerpt }) => {
+      const normalized = normalizeForQuote(excerpt);
+      if (seen.has(normalized)) return false;
+      seen.add(normalized);
+      return true;
+    })
+    .slice(0, 3)
+    .map(({ excerpt }) => excerpt);
+}

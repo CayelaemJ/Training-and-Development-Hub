@@ -33,6 +33,10 @@ export const ACCENTS: Record<Appearance["accent"], { label: string; light: strin
 
 const KEY = "cabo-appearance-v1";
 
+export function clearCachedAppearance() {
+  try { localStorage.removeItem(KEY); } catch { /* storage can be unavailable */ }
+}
+
 export function cachedAppearance(): Appearance {
   try {
     const raw = localStorage.getItem(KEY);

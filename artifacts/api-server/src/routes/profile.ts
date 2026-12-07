@@ -4,12 +4,14 @@
 import express, { Router, type IRouter, type Request, type Response } from "express";
 import { randomUUID } from "node:crypto";
 import { and, eq, inArray } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { z } from "zod/v4";
 import {
-  db, usersTable, organizationMembersTable, guardianRelationshipsTable,
+  db, usersTable, organizationMembersTable, verifiedEnrollmentsTable,
   userProfilesTable, userAppearanceTable, profilePhotosTable, institutionSetupTable,
 } from "@workspace/db";
-import { COLORS, MAX_PHOTO_BYTES, cleanText, initials, mayViewPhoto, photoNeedsGuardian, sniffImage } from "../lib/profilePolicy";
+import { COLORS, MAX_PHOTO_BYTES, cleanText, initials, mayViewPhoto, sniffImage } from "../lib/profilePolicy";
+import { verifiedGuardianLearners } from "../lib/schoolMembership";
 
 const router: IRouter = Router();
 
@@ -37,9 +39,21 @@ const appearanceBody = z.object({
   pinned: z.array(z.string().regex(/^\/[a-z0-9-/]{0,40}$/)).max(8),
 }).strict();
 
-async function rolesOf(userId: string) {
-  return (await db.select({ role: organizationMembersTable.role }).from(organizationMembersTable)
-    .where(eq(organizationMembersTable.userId, userId)).limit(60)).map(r => r.role);
+async function needsGuardianApproval(userId: string) {
+  const [membership, enrolment] = await Promise.all([
+    db.select({ role: organizationMembersTable.role }).from(organizationMembersTable).where(and(
+      eq(organizationMembersTable.userId, userId), eq(organizationMembersTable.role, "learner"))).limit(1),
+    db.select({ id: verifiedEnrollmentsTable.id }).from(verifiedEnrollmentsTable).where(and(
+      eq(verifiedEnrollmentsTable.learnerId, userId), eq(verifiedEnrollmentsTable.status, "active"))).limit(1),
+  ]);
+  return Boolean(enrolment.length || membership.length);
+}
+
+async function currentlyVerifiedGuardian(guardianId: string, learnerId: string, schools?: number[]) {
+  const learners = verifiedGuardianLearners(guardianId, schools).as("verified_guardian_learners");
+  const [match] = await db.select({ learnerId: learners.learnerId }).from(learners)
+    .where(eq(learners.learnerId, learnerId)).limit(1);
+  return Boolean(match);
 }
 
 router.get("/me/profile", async (req, res) => {
@@ -90,7 +104,7 @@ router.put("/me/photo", express.raw({ type: ["image/jpeg", "image/png", "image/w
   const bytes = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
   const type = sniffImage(bytes);
   if (!bytes.length || bytes.length > MAX_PHOTO_BYTES || !type) { res.status(400).json({ error: "Choose a JPEG, PNG or WebP picture under 300 KB." }); return; }
-  const status = photoNeedsGuardian(await rolesOf(userId)) ? "pending_guardian" : "approved";
+  const status = await needsGuardianApproval(userId) ? "pending_guardian" : "approved";
   const values = { token: randomUUID(), contentType: type, bytes, sizeBytes: bytes.length, status, decidedBy: null, decidedAt: null, note: null, createdAt: new Date() };
   await db.insert(profilePhotosTable).values({ userId, ...values }).onConflictDoUpdate({ target: profilePhotosTable.userId, set: values });
   res.json({ status, notice: status === "pending_guardian" ? "Your parent or guardian needs to approve this picture before others can see it." : null });
@@ -108,23 +122,25 @@ router.get("/profile-photos/:token", async (req, res) => {
   if (!token.success) { res.sendStatus(404); return; }
   const [photo] = await db.select().from(profilePhotosTable).where(eq(profilePhotosTable.token, token.data)).limit(1);
   if (!photo) { res.sendStatus(404); return; }
-  let sharesSchool = false, isGuardian = false;
   if (viewerId !== photo.userId) {
-    const [viewerOrgs, ownerOrgs, guardian] = await Promise.all([
-      db.select({ id: organizationMembersTable.organizationId }).from(organizationMembersTable).where(eq(organizationMembersTable.userId, viewerId)).limit(60),
-      db.select({ id: organizationMembersTable.organizationId }).from(organizationMembersTable).where(eq(organizationMembersTable.userId, photo.userId)).limit(60),
-      db.select({ id: guardianRelationshipsTable.id }).from(guardianRelationshipsTable).where(and(
-        eq(guardianRelationshipsTable.guardianId, viewerId), eq(guardianRelationshipsTable.learnerId, photo.userId), eq(guardianRelationshipsTable.status, "verified"))).limit(1),
+    const viewerMembership = alias(organizationMembersTable, "viewer_membership");
+    const [shared, isGuardian, needsApproval] = await Promise.all([
+      db.select({ id: organizationMembersTable.organizationId }).from(organizationMembersTable)
+        .innerJoin(viewerMembership, eq(viewerMembership.organizationId, organizationMembersTable.organizationId))
+        .where(and(eq(organizationMembersTable.userId, photo.userId), eq(viewerMembership.userId, viewerId))),
+      currentlyVerifiedGuardian(viewerId, photo.userId),
+      needsGuardianApproval(photo.userId),
     ]);
-    const mine = new Set(viewerOrgs.map(o => o.id));
-    sharesSchool = ownerOrgs.some(o => mine.has(o.id));
-    isGuardian = guardian.length > 0;
+    const approvalCurrent = !needsApproval || (photo.decidedBy !== null && shared.length > 0 &&
+      await currentlyVerifiedGuardian(photo.decidedBy, photo.userId, shared.map(row => row.id)));
+    const status = photo.status === "approved" && !approvalCurrent ? "pending_guardian" : photo.status;
+    if (!mayViewPhoto({ viewerId, ownerId: photo.userId, status, sharesSchool: shared.length > 0, isGuardian })) {
+      res.sendStatus(404); return;
+    }
   }
-  if (!mayViewPhoto({ viewerId, ownerId: photo.userId, status: photo.status, sharesSchool, isGuardian })) { res.sendStatus(404); return; }
   res.setHeader("Content-Type", photo.contentType);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
-  res.setHeader("Cache-Control", "private, max-age=300");
   // Not HTML: bytes were identified as JPEG/PNG/WebP by magic number on upload and are
   // served with that type, nosniff and a sandbox CSP, so a browser never renders them as markup.
   res.send(photo.bytes); // nosemgrep: javascript.express.security.audit.xss.direct-response-write.direct-response-write
@@ -153,25 +169,22 @@ router.get("/me/institution-country", async (req, res) => {
 /** Pictures of the guardian's verified children that wait for a decision. */
 router.get("/me/photo-approvals", async (req, res) => {
   const userId = signedIn(req, res); if (!userId) return;
-  const children = await db.select({ learnerId: guardianRelationshipsTable.learnerId }).from(guardianRelationshipsTable)
-    .where(and(eq(guardianRelationshipsTable.guardianId, userId), eq(guardianRelationshipsTable.status, "verified"))).limit(30);
-  if (!children.length) { res.json([]); return; }
-  const rows = await db.select({ learnerId: profilePhotosTable.userId, token: profilePhotosTable.token, status: profilePhotosTable.status, firstName: usersTable.firstName })
+  const rows = await db.select({ learnerId: profilePhotosTable.userId, token: profilePhotosTable.token, firstName: usersTable.firstName })
     .from(profilePhotosTable).innerJoin(usersTable, eq(usersTable.id, profilePhotosTable.userId))
-    .where(and(inArray(profilePhotosTable.userId, children.map(c => c.learnerId)), eq(profilePhotosTable.status, "pending_guardian")));
-  res.json(rows.map(r => ({ learnerId: r.learnerId, childName: r.firstName ?? "Your child", url: `/api/profile-photos/${r.token}` })));
+    .where(and(inArray(profilePhotosTable.userId, verifiedGuardianLearners(userId)), eq(profilePhotosTable.status, "pending_guardian")))
+    .orderBy(profilePhotosTable.userId).limit(30);
+  res.json(rows.map(r => ({ learnerId: r.learnerId, token: r.token, childName: r.firstName ?? "Your child", url: `/api/profile-photos/${r.token}` })));
 });
 
 router.post("/me/photo-approvals/:learnerId", async (req, res) => {
   const userId = signedIn(req, res); if (!userId) return;
-  const decision = z.enum(["approved", "declined"]).safeParse(req.body?.decision);
+  const body = z.object({ decision: z.enum(["approved", "declined"]), token: z.uuid() }).safeParse(req.body);
   const learnerId = z.string().min(1).max(160).safeParse(req.params.learnerId);
-  if (!decision.success || !learnerId.success) { res.sendStatus(400); return; }
-  const [guardian] = await db.select({ id: guardianRelationshipsTable.id }).from(guardianRelationshipsTable).where(and(
-    eq(guardianRelationshipsTable.guardianId, userId), eq(guardianRelationshipsTable.learnerId, learnerId.data), eq(guardianRelationshipsTable.status, "verified"))).limit(1);
-  if (!guardian) { res.sendStatus(404); return; }
-  const changed = await db.update(profilePhotosTable).set({ status: decision.data, decidedBy: userId, decidedAt: new Date() })
-    .where(and(eq(profilePhotosTable.userId, learnerId.data), eq(profilePhotosTable.status, "pending_guardian"))).returning({ token: profilePhotosTable.token });
+  if (!body.success || !learnerId.success) { res.sendStatus(400); return; }
+  const changed = await db.update(profilePhotosTable).set({ status: body.data.decision, decidedBy: userId, decidedAt: new Date() })
+    .where(and(eq(profilePhotosTable.userId, learnerId.data), eq(profilePhotosTable.token, body.data.token),
+      eq(profilePhotosTable.status, "pending_guardian"), inArray(profilePhotosTable.userId, verifiedGuardianLearners(userId))))
+    .returning({ token: profilePhotosTable.token });
   if (!changed.length) { res.sendStatus(404); return; }
   res.json({ ok: true });
 });

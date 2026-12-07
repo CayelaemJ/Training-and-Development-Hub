@@ -232,7 +232,6 @@ internal data class NativeLearning(
     val supportDrafts: List<NativeSupportDraft> = emptyList(),
     val quizEntries: List<QuizSummary> = emptyList(),
     val writtenExams: List<WrittenExam> = emptyList(),
-    val writtenAssignments: List<WrittenExamAssignment> = emptyList(),
     val examManagementWorkspaces: List<ExamManagementWorkspace> = emptyList(),
     val canManageExamAssignments: Boolean = false,
     val adminOrganizations: List<String> = emptyList(),
@@ -243,7 +242,7 @@ internal data class NativeLearning(
     val notificationPreferences: NotificationPreferences = NotificationPreferences(false, false, emptyList())
 )
 
-internal class NativeApi(private val context: Context) {
+internal class NativeApi(private val context: Context, private val onSessionExpired: () -> Unit = {}) {
     private val secrets = NativeSecrets(context)
     private val origin = BuildConfig.API_ORIGIN.trimEnd('/')
     private val clientId = "cabo-android"
@@ -265,52 +264,61 @@ internal class NativeApi(private val context: Context) {
     }
     fun testLoginAvailable(): Boolean = BuildConfig.ENABLE_TEST_LOGIN
 
-    private fun supportDraftOwner(): String {
-        val token = secrets.get("token") ?: throw IllegalStateException("Sign in required")
-        return Base64.encodeToString(MessageDigest.getInstance("SHA-256")
-            .digest(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
+    private fun requireSessionToken(): String {
+        return secrets.activeToken() ?: run {
+            onSessionExpired()
+            throw IllegalStateException("Sign in required")
+        }
     }
+
+    private fun checkCurrentSession(token: String) {
+        check(requireSessionToken() == token) { "The CABO account changed during this request." }
+    }
+
+    private fun supportDraftOwner(token: String): String =
+        Base64.encodeToString(MessageDigest.getInstance("SHA-256")
+            .digest(token.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP)
 
     suspend fun loadSupportDrafts(): List<NativeSupportDraft> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val owner = supportDraftOwner()
-            if (secrets.get("support_drafts_owner") != owner) {
-                secrets.put("support_drafts", null)
-                secrets.put("support_courses", null)
-                secrets.put("support_drafts_owner", owner)
-                return@withContext emptyList()
-            }
-            val saved = secrets.get("support_drafts") ?: return@withContext emptyList()
-            val rows = JSONArray(saved)
-            (0 until rows.length()).mapNotNull { index ->
-                val row = rows.optJSONObject(index) ?: return@mapNotNull null
-                val key = row.optString("requestKey")
-                val orgId = row.optInt("organizationId")
-                val courseId = row.optInt("courseId")
-                val name = row.optString("courseName")
-                val concept = row.optString("concept")
-                val question = row.optString("question")
-                val attempted = row.optString("attempted")
-                if (key.isBlank() || orgId <= 0 || courseId <= 0 || name.isBlank() ||
-                    concept.length !in 2..160 || question.length !in 10..4000 || attempted.length !in 3..2000) null
-                else NativeSupportDraft(key, orgId, courseId, name, concept, question, attempted)
-            }.take(20)
+            secrets.withAccountLock { readSupportDrafts(supportDraftOwner(requireSessionToken())) }
         }
+
+    private fun readSupportDrafts(owner: String): List<NativeSupportDraft> {
+        if (secrets.get("support_drafts_owner") != owner) return emptyList()
+        val saved = secrets.get("support_drafts") ?: return emptyList()
+        val rows = JSONArray(saved)
+        return (0 until rows.length()).mapNotNull { index ->
+            val row = rows.optJSONObject(index) ?: return@mapNotNull null
+            val key = row.optString("requestKey")
+            val orgId = row.optInt("organizationId")
+            val courseId = row.optInt("courseId")
+            val name = row.optString("courseName")
+            val concept = row.optString("concept")
+            val question = row.optString("question")
+            val attempted = row.optString("attempted")
+            if (key.isBlank() || orgId <= 0 || courseId <= 0 || name.isBlank() ||
+                concept.length !in 2..160 || question.length !in 10..4000 || attempted.length !in 3..2000) null
+            else NativeSupportDraft(key, orgId, courseId, name, concept, question, attempted)
+        }.take(20)
+    }
 
     suspend fun loadCachedSupportCourses(): List<SupportCourseOption> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val owner = try { supportDraftOwner() } catch (_: Exception) { return@withContext emptyList() }
-            if (secrets.get("support_drafts_owner") != owner) return@withContext emptyList()
-            val rows = try { JSONArray(secrets.get("support_courses") ?: return@withContext emptyList()) }
-                catch (_: Exception) { return@withContext emptyList() }
-            (0 until rows.length()).mapNotNull { index ->
-                val row = rows.optJSONObject(index) ?: return@mapNotNull null
-                val orgId = row.optInt("organizationId")
-                val courseId = row.optInt("courseId")
-                val name = row.optString("name").take(120)
-                if (orgId <= 0 || courseId <= 0 || name.isBlank()) null
-                else SupportCourseOption(orgId, courseId, name)
-            }.take(100)
+            secrets.withAccountLock {
+                val token = secrets.activeToken() ?: return@withAccountLock emptyList()
+                if (secrets.get("support_drafts_owner") != supportDraftOwner(token)) return@withAccountLock emptyList()
+                val rows = try { JSONArray(secrets.get("support_courses") ?: return@withAccountLock emptyList()) }
+                    catch (_: Exception) { return@withAccountLock emptyList() }
+                (0 until rows.length()).mapNotNull { index ->
+                    val row = rows.optJSONObject(index) ?: return@mapNotNull null
+                    val orgId = row.optInt("organizationId")
+                    val courseId = row.optInt("courseId")
+                    val name = row.optString("name").take(120)
+                    if (orgId <= 0 || courseId <= 0 || name.isBlank()) null
+                    else SupportCourseOption(orgId, courseId, name)
+                }.take(100)
+            }
         }
 
     suspend fun saveSupportDraft(draft: NativeSupportDraft): List<NativeSupportDraft> =
@@ -318,35 +326,36 @@ internal class NativeApi(private val context: Context) {
             require(draft.requestKey.matches(Regex("[a-fA-F0-9-]{36}")) && draft.organizationId > 0 && draft.courseId > 0)
             require(draft.concept.trim().length in 2..160 && draft.question.trim().length in 10..4000 &&
                 draft.attempted.trim().length in 3..2000)
-            val current = loadSupportDrafts().filterNot { it.requestKey == draft.requestKey }
-            val updated = (current + draft.copy(concept = draft.concept.trim(), question = draft.question.trim(),
-                attempted = draft.attempted.trim())).takeLast(20)
-            val rows = JSONArray()
-            updated.forEach { row -> rows.put(JSONObject()
-                .put("requestKey", row.requestKey).put("organizationId", row.organizationId)
-                .put("courseId", row.courseId).put("courseName", row.courseName)
-                .put("concept", row.concept).put("question", row.question).put("attempted", row.attempted)) }
-            secrets.put("support_drafts_owner", supportDraftOwner())
-            secrets.put("support_drafts", rows.toString())
-            updated
+            secrets.withAccountLock {
+                val owner = supportDraftOwner(requireSessionToken())
+                val current = readSupportDrafts(owner).filterNot { it.requestKey == draft.requestKey }
+                val updated = (current + draft.copy(concept = draft.concept.trim(), question = draft.question.trim(),
+                    attempted = draft.attempted.trim())).takeLast(20)
+                if (secrets.get("support_drafts_owner") != owner) secrets.put("support_courses", null)
+                storeSupportDrafts(owner, updated)
+                updated
+            }
         }
 
     suspend fun deleteSupportDraft(requestKey: String): List<NativeSupportDraft> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            val updated = loadSupportDrafts().filterNot { it.requestKey == requestKey }
-            val rows = JSONArray()
-            updated.forEach { row -> rows.put(JSONObject()
-                .put("requestKey", row.requestKey).put("organizationId", row.organizationId)
-                .put("courseId", row.courseId).put("courseName", row.courseName)
-                .put("concept", row.concept).put("question", row.question).put("attempted", row.attempted)) }
-            secrets.put("support_drafts", rows.toString())
-            updated
+            secrets.withAccountLock {
+                val owner = supportDraftOwner(requireSessionToken())
+                if (secrets.get("support_drafts_owner") != owner) return@withAccountLock emptyList()
+                val updated = readSupportDrafts(owner).filterNot { it.requestKey == requestKey }
+                storeSupportDrafts(owner, updated)
+                updated
+            }
         }
 
-    suspend fun clearSupportDrafts() = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        secrets.put("support_drafts", null)
-        secrets.put("support_courses", null)
-        secrets.put("support_drafts_owner", null)
+    private fun storeSupportDrafts(owner: String, drafts: List<NativeSupportDraft>) {
+        val rows = JSONArray()
+        drafts.forEach { row -> rows.put(JSONObject()
+            .put("requestKey", row.requestKey).put("organizationId", row.organizationId)
+            .put("courseId", row.courseId).put("courseName", row.courseName)
+            .put("concept", row.concept).put("question", row.question).put("attempted", row.attempted)) }
+        secrets.put("support_drafts", rows.toString())
+        secrets.put("support_drafts_owner", owner)
     }
 
     suspend fun submitSupportDraft(draft: NativeSupportDraft): Int =
@@ -373,6 +382,7 @@ internal class NativeApi(private val context: Context) {
 
     suspend fun uploadMaterial(uri: Uri, title: String): MaterialSummary =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            val token = requireSessionToken()
             val safeTitle = title.trim()
             require(safeTitle.isNotEmpty() && safeTitle.length <= 200) {
                 "Enter a title of 1 to 200 characters."
@@ -402,7 +412,7 @@ internal class NativeApi(private val context: Context) {
                     .put("name", fileName)
                     .put("size", total)
                     .put("contentType", contentType)
-                    .put("allowAiReading", false), auth = true)
+                    .put("allowAiReading", false), auth = true, expectedToken = token)
                 val targetUrl = URL(intent.getString("uploadURL"))
                 val targetUri = URI(targetUrl.toExternalForm())
                 val apiUrl = URL(origin)
@@ -430,11 +440,11 @@ internal class NativeApi(private val context: Context) {
                 // The isolated Render test fallback is an authenticated API route.
                 // Never send the CABO bearer token to external signed storage URLs.
                 if (nativeTestPath) {
-                    val token = secrets.get("token") ?: throw IllegalStateException("Sign in required")
                     upload.setRequestProperty("Authorization", "Bearer $token")
                 }
                 upload.setFixedLengthStreamingMode(total)
                 try {
+                    checkCurrentSession(token)
                     FileInputStream(staged).use { source -> upload.outputStream.use { target ->
                         val buffer = ByteArray(16 * 1024)
                         while (true) {
@@ -444,6 +454,7 @@ internal class NativeApi(private val context: Context) {
                         }
                     } }
                     val status = upload.responseCode
+                    if (nativeTestPath) validateResponse(status, token)
                     require(status in 200..299) { "The file upload was not accepted. Please retry." }
                 } finally {
                     upload.disconnect()
@@ -451,7 +462,7 @@ internal class NativeApi(private val context: Context) {
 
                 val saved = request("/api/materials", JSONObject()
                     .put("title", safeTitle)
-                    .put("objectPath", intent.getString("objectPath")), auth = true)
+                    .put("objectPath", intent.getString("objectPath")), auth = true, expectedToken = token)
                 val id = saved.getInt("id")
                 val savedTitle = saved.getString("title")
                 require(id > 0 && savedTitle.isNotBlank()) { "CABO returned an invalid material record." }
@@ -474,20 +485,22 @@ internal class NativeApi(private val context: Context) {
                 val token = json.getString("access_token")
                 val seconds = json.getInt("expires_in")
                 require(json.optString("token_type") == "Bearer" &&
-                    token.length >= 32 && seconds in 1..3600)
-                secrets.put("token", token)
+                    token.length in 32..512 && seconds in 1..3600)
+                secrets.storeSession(token, seconds)
                 "CABO test account signed in."
             } catch (_: Exception) {
                 "Test sign-in failed. Verify the isolated test server and credentials."
             }
         }
 
-    fun hasSession(): Boolean = secrets.get("token") != null
+    fun hasSession(): Boolean = secrets.activeToken() != null
     fun authorize(): Intent {
         val verifier = random()
         val state = random()
-        secrets.put("verifier", verifier)
-        secrets.put("state", state)
+        secrets.withAccountLock {
+            secrets.put("verifier", verifier)
+            secrets.put("state", state)
+        }
         val uri = Uri.parse("$origin/api/native/authorize").buildUpon()
             .appendQueryParameter("client_id", clientId)
             .appendQueryParameter("code_challenge", sha256Base64Url(verifier))
@@ -502,10 +515,12 @@ internal class NativeApi(private val context: Context) {
         }
         val code = data.getQueryParameter("code")
         val state = data.getQueryParameter("state")
-        val expected = secrets.get("state")
-        val verifier = secrets.get("verifier")
-        secrets.clearChallenge()
-        if (code.isNullOrEmpty() || state.isNullOrEmpty() || expected.isNullOrEmpty() || verifier.isNullOrEmpty() || state != expected) {
+        val verifier = secrets.withAccountLock {
+            if (code.isNullOrEmpty() || state.isNullOrEmpty() || state != secrets.get("state"))
+                return@withAccountLock null
+            secrets.get("verifier").also { secrets.clearChallenge() }
+        }
+        if (code.isNullOrEmpty() || verifier.isNullOrEmpty()) {
             return@withContext "Sign-in expired or was interrupted. Please try again."
         }
         return@withContext try {
@@ -513,16 +528,33 @@ internal class NativeApi(private val context: Context) {
                 .put("client_id", clientId).put("code", code).put("code_verifier", verifier))
             val token = json.getString("access_token")
             val seconds = json.optInt("expires_in")
-            if (json.optString("token_type") != "Bearer" || token.length < 32 || seconds !in 1..3600) {
+            if (json.optString("token_type") != "Bearer" || token.length !in 32..512 || seconds !in 1..3600) {
                 "CABO returned an unexpected sign-in response."
             } else {
-                secrets.put("token", token)
+                secrets.storeSession(token, seconds)
                 "Signed in to CABO"
             }
         } catch (_: Exception) { "Native sign-in could not complete. Please try again." }
     }
+
+    private class HttpFailure(val status: Int) : IllegalStateException("CABO API HTTP $status")
+
+    private fun validateResponse(status: Int, token: String?) {
+        if (token != null) {
+            checkCurrentSession(token)
+            if (status == 401) {
+                if (secrets.expireSession(token)) onSessionExpired()
+                throw IllegalStateException("Session expired")
+            }
+        }
+        if (status !in 200..299) throw HttpFailure(status)
+    }
+
     private fun request(route: String, body: JSONObject? = null, method: String? = null,
-                        auth: Boolean = false, requestKey: String? = null, timeoutMs: Int = 9000): JSONObject {
+                        auth: Boolean = false, requestKey: String? = null, timeoutMs: Int = 9000,
+                        expectedToken: String? = null): JSONObject {
+        val token = if (auth) expectedToken ?: requireSessionToken() else null
+        if (token != null) checkCurrentSession(token)
         val url = URL(origin + route)
         val connection = url.openConnection() as HttpURLConnection
         addClientTelemetryHeaders(connection)
@@ -532,10 +564,7 @@ internal class NativeApi(private val context: Context) {
         connection.useCaches = false
         connection.setRequestProperty("Accept", "application/json")
         if (requestKey != null) connection.setRequestProperty("Idempotency-Key", requestKey)
-        if (auth) {
-            val token = secrets.get("token") ?: throw IllegalStateException("Sign in required")
-            connection.setRequestProperty("Authorization", "Bearer $token")
-        }
+        if (token != null) connection.setRequestProperty("Authorization", "Bearer $token")
         connection.requestMethod = method ?: if (body != null) "POST" else "GET"
         if (body != null) {
             connection.doOutput = true
@@ -543,17 +572,14 @@ internal class NativeApi(private val context: Context) {
         }
         try {
             if (body != null) connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
-            val status = connection.responseCode
-            if (status !in 200..299) {
-                if (status == 401) { secrets.clearSession(); throw IllegalStateException("Session expired") }
-                throw IllegalStateException("CABO API HTTP $status")
-            }
+            validateResponse(connection.responseCode, token)
             val text = connection.inputStream.bufferedReader().use { it.readText() }
+            if (token != null) checkCurrentSession(token)
             return if (text.isBlank()) JSONObject() else JSONObject(text)
         } finally { connection.disconnect() }
     }
     private fun getArray(route: String): JSONArray {
-        val token = secrets.get("token") ?: throw IllegalStateException("Sign in required")
+        val token = requireSessionToken()
         val connection = URL(origin + route).openConnection() as HttpURLConnection
         addClientTelemetryHeaders(connection)
         connection.connectTimeout = 9000
@@ -563,10 +589,10 @@ internal class NativeApi(private val context: Context) {
         connection.setRequestProperty("Accept", "application/json")
         connection.setRequestProperty("Authorization", "Bearer $token")
         try {
-            val status = connection.responseCode
-            if (status == 401) { secrets.clearSession(); throw IllegalStateException("Session expired") }
-            if (status !in 200..299) throw IllegalStateException("CABO API HTTP $status")
-            return JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+            validateResponse(connection.responseCode, token)
+            val text = connection.inputStream.bufferedReader().use { it.readText() }
+            checkCurrentSession(token)
+            return JSONArray(text)
         } finally { connection.disconnect() }
     }
 
@@ -808,7 +834,8 @@ internal class NativeApi(private val context: Context) {
         }
 
     suspend fun dashboard(): NativeLearning = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-        val json = request("/api/portal/me", auth = true)
+        val token = requireSessionToken()
+        val json = request("/api/portal/me", auth = true, expectedToken = token)
         val role = json.optString("role", "learner")
         val summary = json.optJSONObject("summary")?.let { obj ->
             obj.keys().asSequence().map { key -> "$key: ${obj.optInt(key)}" }.toList()
@@ -829,6 +856,7 @@ internal class NativeApi(private val context: Context) {
             val names = (0 until minOf(items.length(), 100)).mapNotNull { i ->
                 items.optJSONObject(i)?.optString("name")?.takeIf { it.isNotBlank() }
             }
+            checkCurrentSession(token)
             return@withContext NativeLearning(
                 NativePortal(role, summary, cards), emptyList(), emptyList(),
                 adminOrganizations = names
@@ -854,7 +882,12 @@ internal class NativeApi(private val context: Context) {
                 }
                 NotificationPreferences(payload.optBoolean("enabled"), payload.optBoolean("optInAvailable"), schools)
             } catch (_: Exception) { NotificationPreferences(false, false, emptyList()) }
-            val response = request("/api/native/mobile/parent", auth = true)
+            val response = try {
+                request("/api/native/mobile/parent", auth = true)
+            } catch (error: HttpFailure) {
+                if (error.status != 409) throw error
+                JSONObject().put("guidance", "Child progress is available after your school verifies your guardian link. Contact the school about invitations.")
+            }
             val arr = response.optJSONArray("relationships") ?: JSONArray()
             val relationships = (0 until arr.length()).mapNotNull { i ->
                 val item = arr.optJSONObject(i) ?: return@mapNotNull null
@@ -908,7 +941,12 @@ internal class NativeApi(private val context: Context) {
                 }
             }.distinctBy { it.key }.take(100)
             val childProgress = try {
-                val children = getArray("/api/guardian/children")
+                val children = try {
+                    getArray("/api/guardian/verified-children")
+                } catch (error: HttpFailure) {
+                    if (error.status != 404) throw error
+                    getArray("/api/guardian/children")
+                }
                 (0 until minOf(children.length(), 6)).mapNotNull { i ->
                     val child = children.optJSONObject(i) ?: return@mapNotNull null
                     val learnerId = child.optString("learnerId").trim()
@@ -917,7 +955,9 @@ internal class NativeApi(private val context: Context) {
                     if (learnerId.isEmpty() || learnerId.length > 160 || organizationId <= 0 || year !in 2020..2200) return@mapNotNull null
                     try {
                         parseChildProgress(request(
-                            "/api/guardian/progress/${Uri.encode(learnerId)}?organizationId=$organizationId&year=$year", auth = true))
+                            "/api/guardian/progress/${Uri.encode(learnerId)}?organizationId=$organizationId&year=$year",
+                            auth = true,
+                        ))?.takeIf { it.learnerId == learnerId && it.organizationId == organizationId && it.year == year }
                     } catch (error: Exception) {
                         if (!hasSession()) throw error
                         null
@@ -927,6 +967,7 @@ internal class NativeApi(private val context: Context) {
                 if (!hasSession()) throw error
                 emptyList()
             }
+            checkCurrentSession(token)
             return@withContext NativeLearning(
                 NativePortal(role, summary, cards), emptyList(), emptyList(),
                 guardians = relationships, parentGuidance = response.optString("guidance"),
@@ -1018,6 +1059,7 @@ internal class NativeApi(private val context: Context) {
                         "School support data is unavailable. This may not be enabled for your institution.")
                 }
             }
+            checkCurrentSession(token)
             return@withContext NativeLearning(
                 NativePortal(role, summary, cards), emptyList(), emptyList(), staff = workspace,
                 guardianReviewWorkspaces = guardianReviews, reportIssuanceWorkspaces = reportIssuance,
@@ -1068,25 +1110,6 @@ internal class NativeApi(private val context: Context) {
             emptyList()
         } else emptyList()
         val examManagementWorkspaces = emptyList<ExamManagementWorkspace>()
-        val writtenAssignments = if (role != "learner") emptyList() else try {
-            getArray("/api/my-assignments").let { arr ->
-                (0 until arr.length()).mapNotNull { i ->
-                    val row = arr.optJSONObject(i) ?: return@mapNotNull null
-                    val id = row.optInt("id")
-                    val examId = row.optInt("examId")
-                    val organizationId = row.optInt("organizationId")
-                    val title = row.optString("title")
-                    val organization = row.optString("organization")
-                    if (id <= 0 || examId <= 0 || organizationId <= 0 ||
-                        title.isBlank() || organization.isBlank()) null
-                    else WrittenExamAssignment(id, examId, title, organizationId, organization,
-                        if (row.isNull("dueAt")) null else row.optString("dueAt").take(40))
-                }
-            }
-        } catch (error: Exception) {
-            if (!hasSession()) throw error
-            emptyList()
-        }
         var learnerReportNotice = ""
         val learnerReports = orgIds.take(5).mapNotNull { orgId ->
             try {
@@ -1175,8 +1198,13 @@ internal class NativeApi(private val context: Context) {
         supportCourses.forEach { course -> cachedCourses.put(JSONObject()
             .put("organizationId", course.organizationId).put("courseId", course.courseId)
             .put("name", course.name)) }
-        secrets.put("support_drafts_owner", supportDraftOwner())
-        secrets.put("support_courses", cachedCourses.toString())
+        if (role == "learner") secrets.withAccountLock {
+            checkCurrentSession(token)
+            val owner = supportDraftOwner(token)
+            if (secrets.get("support_drafts_owner") != owner) secrets.put("support_drafts", null)
+            secrets.put("support_courses", cachedCourses.toString())
+            secrets.put("support_drafts_owner", owner)
+        }
         val learnerSupportTickets = if (role == "learner") orgIds.take(3).flatMap { orgId ->
             try {
                 val response = request("/api/organizations/$orgId/support", auth = true)
@@ -1200,11 +1228,11 @@ internal class NativeApi(private val context: Context) {
         val learnerHelp = learnerSupportTickets.map { "${it.concept} · ${it.status.replace('_', ' ')}" }
         NativeLearning(NativePortal(role, summary, cards), materialEntries.map { it.title },
             quizEntries.map { it.title }, journey = journey, learnerHelp = learnerHelp,
-            learnerSupportTickets = learnerSupportTickets, materialEntries = materialEntries, supportCourses = supportCourses, quizEntries = quizEntries, writtenExams = writtenExams, writtenAssignments = writtenAssignments, examManagementWorkspaces = examManagementWorkspaces,
+            learnerSupportTickets = learnerSupportTickets, materialEntries = materialEntries, supportCourses = supportCourses, quizEntries = quizEntries, writtenExams = writtenExams, examManagementWorkspaces = examManagementWorkspaces,
             journeyIdentity = journeyIdentity, journeyEntries = journeyEntries, journeyMilestones = journeyMilestones,
             learnerReports = learnerReports, learnerReportNotice = learnerReportNotice, issuedReports = issuedReports,
             schoolOperations = loadSchoolOperations(),
-            canManageExamAssignments = hasManagerOrganizationMembership())
+            canManageExamAssignments = hasManagerOrganizationMembership()).also { checkCurrentSession(token) }
     }
 
     suspend fun fetchAdmissionInstitutions(): List<AdmissionInstitution> = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -1674,10 +1702,30 @@ internal class NativeApi(private val context: Context) {
             parseWrittenExam(response)
         }
 
-    suspend fun fetchAssignedWrittenExam(assignmentId: Int): WrittenExam =
+    suspend fun fetchWrittenWorkSchools(): List<WrittenWorkSchool> =
         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-            require(assignmentId > 0)
-            parseWrittenExam(request("/api/assignments/$assignmentId/exam", auth = true))
+            NativeSchoolWrittenWork.schools(getArray("/api/organizations"))
+        }
+
+    suspend fun fetchSchoolWrittenWork(school: Int, after: Int?): SchoolWorkPage =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            require(school > 0 && (after == null || after > 0))
+            val query = after?.let { "?after=$it" }.orEmpty()
+            NativeSchoolWrittenWork.page(request("/api/organizations/$school/written-work$query", auth = true), after)
+        }
+
+    suspend fun fetchSchoolWrittenAssignment(school: Int, assignment: Int): SchoolWorkDetail =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            require(school > 0 && assignment > 0)
+            NativeSchoolWrittenWork.detail(request("/api/organizations/$school/written-work/$assignment", auth = true), assignment)
+        }
+
+    suspend fun submitSchoolWrittenWork(school: Int, assignment: Int, answers: List<String>): SchoolWorkReceipt =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            require(school > 0 && assignment > 0)
+            val body = requireNotNull(NativeSchoolWrittenWork.submission(answers))
+            val row = request("/api/organizations/$school/written-work/$assignment", body, auth = true)
+            NativeSchoolWrittenWork.receipt(row, answers.size)
         }
 
     suspend fun fetchWrittenExam(id: Int): WrittenExam =
@@ -1934,14 +1982,21 @@ internal class NativeApi(private val context: Context) {
         }
 
     suspend fun signOut(): Unit = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+        val token = secrets.withAccountLock {
+            secrets.activeToken().also {
+                secrets.clearSession()
+                secrets.clearChallenge()
+            }
+        }
         try {
-            val token = secrets.get("token")
             if (token != null) {
                 val c = URL("$origin/api/native/logout").openConnection() as HttpURLConnection
                 addClientTelemetryHeaders(c)
                 c.requestMethod = "POST"
                 c.connectTimeout = 5000
                 c.readTimeout = 5000
+                c.instanceFollowRedirects = false
+                c.useCaches = false
                 c.setRequestProperty("Authorization", "Bearer $token")
                 c.doOutput = true
                 try { c.outputStream.use { }; c.responseCode } finally { c.disconnect() }
@@ -1949,6 +2004,6 @@ internal class NativeApi(private val context: Context) {
         } catch (_: Exception) {
             // Local sign-out always happens. Remote revocation may fail offline;
             // server-issued native tokens have a one-hour maximum lifetime.
-        } finally { secrets.clearSession(); secrets.clearChallenge() }
+        }
     }
 }

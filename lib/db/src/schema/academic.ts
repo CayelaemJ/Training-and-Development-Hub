@@ -1,4 +1,4 @@
-import { index, integer, jsonb, pgTable, real, serial, text, timestamp, uniqueIndex, varchar } from "drizzle-orm/pg-core";
+import { index, integer, jsonb, pgTable, real, serial, text, timestamp, unique, uniqueIndex, varchar } from "drizzle-orm/pg-core";
 import { organizationsTable } from "./organizations";
 import { usersTable } from "./auth";
 export type AcademicFramework="NSC"|"IEB"|"UNIVERSITY"|"CUSTOM";
@@ -14,7 +14,10 @@ export const academicCoursesTable=pgTable("academic_courses",{
  name:varchar("name",{length:200}).notNull(),code:varchar("code",{length:50}).notNull(),
  level:varchar("level",{length:50}).notNull(),credits:integer("credits"),
  createdAt:timestamp("created_at",{withTimezone:true}).notNull().defaultNow(),
-},t=>[uniqueIndex("academic_course_org_code_level_unique").on(t.organizationId,t.code,t.level)]);
+},t=>[
+ uniqueIndex("academic_course_org_code_level_unique").on(t.organizationId,t.code,t.level),
+ unique("academic_course_org_id_unique").on(t.organizationId,t.id),
+]);
 export const academicPeriodsTable=pgTable("academic_periods",{
  id:serial("id").primaryKey(),organizationId:integer("organization_id").notNull().references(()=>organizationsTable.id,{onDelete:"cascade"}),
  name:varchar("name",{length:100}).notNull(),year:integer("year").notNull(),

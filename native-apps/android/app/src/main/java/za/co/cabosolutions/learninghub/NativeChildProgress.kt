@@ -20,6 +20,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.DateFormat
+import java.text.ParsePosition
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.TimeZone
 
 // Display-only projection of GET /api/guardian/progress/:learnerId. The server
 // decides who may see it (verified guardian, this school's latest decision,
@@ -49,6 +54,8 @@ internal data class ChildProgressFocus(val subject: String, val status: String, 
 
 internal data class ChildProgressResult(val subject: String, val assessment: String, val percentage: Double)
 
+internal data class ChildFamilyUpdate(val message: String, val publishedAt: String)
+
 internal data class ChildProgress(
     val learnerId: String,
     val learnerName: String,
@@ -71,6 +78,7 @@ internal data class ChildProgress(
     val focusAreas: List<ChildProgressFocus>,
     val recentResults: List<ChildProgressResult>,
     val method: String,
+    val familyUpdates: List<ChildFamilyUpdate> = emptyList(),
 )
 
 private fun JSONObject.nullableDouble(key: String): Double? =
@@ -154,7 +162,22 @@ internal fun parseChildProgress(row: JSONObject): ChildProgress? {
         },
         method = row.optJSONObject("method")?.text("notAPrediction", 300)
             ?: "The outlook describes published results so far. It is not a forecast or an official assessment.",
+        familyUpdates = row.optJSONArray("familyUpdates").objects(8).mapNotNull { update ->
+            val message = (update.opt("message") as? String)?.trim() ?: return@mapNotNull null
+            if (message.isEmpty() || message.length > 500) return@mapNotNull null
+            ChildFamilyUpdate(message, update.text("publishedAt", 32))
+        },
     )
+}
+
+private fun familyUpdateDate(value: String): String? {
+    val parser = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss.SSS'Z'", Locale.ROOT).apply {
+        isLenient = false
+        timeZone = TimeZone.getTimeZone("UTC")
+    }
+    val position = ParsePosition(0)
+    val date = parser.parse(value, position) ?: return null
+    return if (position.index == value.length) DateFormat.getDateInstance(DateFormat.MEDIUM).format(date) else null
 }
 
 internal fun outlookLabel(status: String): String = when (status) {
@@ -199,6 +222,15 @@ internal fun ChildProgressCard(progress: ChildProgress) {
         Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text(progress.learnerName, style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(listOf(progress.organization, progress.grade, progress.year.toString()).filter { it.isNotBlank() }.joinToString(" · "), color = muted)
+            if (progress.familyUpdates.isNotEmpty()) {
+                Text("Support updates from school", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                progress.familyUpdates.forEach { update ->
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        familyUpdateDate(update.publishedAt)?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                        Text(update.message, style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
             Text(
                 "Outlook: ${outlookLabel(progress.outlookStatus)}",
                 style = MaterialTheme.typography.titleMedium,

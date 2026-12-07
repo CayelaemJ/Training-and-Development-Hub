@@ -31,6 +31,10 @@ const config = z
       levels: z.array(z.string().trim().min(1).max(28)).min(1).max(40).refine(levels=>new Set(levels).size===levels.length),
       curriculumVersion: z.string().trim().min(1).max(120),
       notes: z.string().max(2000),
+      earlySupport: z.object({
+        lowMarkPercent: z.number().int().min(1).max(100),
+        declinePoints: z.number().int().min(1).max(100),
+      }).strict().optional(),
       gradingScale: z
         .array(
           z.object({

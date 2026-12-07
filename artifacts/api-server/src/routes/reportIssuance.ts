@@ -5,6 +5,7 @@ import {z} from "zod/v4";
 import {db,issuedSchoolReportsTable,schoolReportEventsTable,guardianRelationshipsTable,guardianVerificationEventsTable,verifiedEnrollmentsTable} from "@workspace/db";
 import {gather,schoolManager} from "./reportCards";
 import {mayChangeReport,type ReportStatus} from "../lib/reportIssuancePolicy";
+import {guardianReportView} from "../lib/guardianReportView";
 const router:IRouter=Router(),positive=z.coerce.number().int().positive();
 router.post("/organizations/:orgId/report-issuance",async(req,res)=>{
  if(!req.isAuthenticated()){res.sendStatus(401);return}
@@ -97,8 +98,12 @@ router.get("/guardian/issued-reports/:learnerId",async(req,res)=>{
  const [authority]=await db.select({decision:guardianVerificationEventsTable.decision}).from(guardianVerificationEventsTable).where(and(eq(guardianVerificationEventsTable.relationshipId,relation.id),eq(guardianVerificationEventsTable.organizationId,org.data))).orderBy(desc(guardianVerificationEventsTable.createdAt),desc(guardianVerificationEventsTable.id)).limit(1);
  const [enrolled]=await db.select({id:verifiedEnrollmentsTable.id}).from(verifiedEnrollmentsTable).where(and(eq(verifiedEnrollmentsTable.organizationId,org.data),eq(verifiedEnrollmentsTable.learnerId,req.params.learnerId),eq(verifiedEnrollmentsTable.status,"active"))).limit(1);
  if(authority?.decision!=="verified"||!enrolled){res.sendStatus(403);return}
- const rows=await db.select({id:issuedSchoolReportsTable.id,academicYear:issuedSchoolReportsTable.academicYear,contentHash:issuedSchoolReportsTable.contentHash,snapshot:issuedSchoolReportsTable.snapshot}).from(issuedSchoolReportsTable).where(and(eq(issuedSchoolReportsTable.organizationId,org.data),eq(issuedSchoolReportsTable.learnerId,req.params.learnerId),eq(issuedSchoolReportsTable.status,"issued")));
- res.setHeader("Cache-Control","private, no-store");res.json(rows);
+ const rows=await db.select({id:issuedSchoolReportsTable.id,academicYear:issuedSchoolReportsTable.academicYear,snapshot:issuedSchoolReportsTable.snapshot}).from(issuedSchoolReportsTable).where(and(eq(issuedSchoolReportsTable.organizationId,org.data),eq(issuedSchoolReportsTable.learnerId,req.params.learnerId),eq(issuedSchoolReportsTable.status,"issued"))).orderBy(desc(issuedSchoolReportsTable.createdAt),desc(issuedSchoolReportsTable.id));
+ const view=rows.flatMap(row=>{
+  const report=guardianReportView(row.snapshot);
+  return report?[{id:row.id,academicYear:row.academicYear,...report}]:[];
+ });
+ res.setHeader("Cache-Control","private, no-store");res.json(view);
 });
 
 async function reportIntegrity(req:Request,res:Response){

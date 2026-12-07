@@ -7,10 +7,10 @@ const hub = file("../../../training-platform/src/pages/admissions-hub.tsx");
 const portal = file("../routes/rolePortals.ts");
 
 test("admissions hub is a real navigable route with a visible sidebar link", () => {
-  assert.match(app, /import AdmissionsHubPage from ['"]@\/pages\/admissions-hub['"]/);
+  assert.match(app, /AdmissionsHubPage = lazy\(\(\) => import\(['"]@\/pages\/admissions-hub['"]\)\)/);
   assert.match(app, /<Route path="\/admissions" component=\{AdmissionsHubPage\}/);
   assert.match(app, /href: '\/admissions', label: 'Admissions & transfers'/);
-  assert.match(app, /includes\('\/admissions'\)/);
+  assert.match(app, /visibleNav\.map\(\(\{ href, label, icon: Icon \}\) => <Link/);
 });
 test("student, parent, headmaster and institution administrators have admissions navigation", () => {
   for (const role of ["parent", "learner", "headmaster", "deputy_headmaster", "administrator", "superadmin"]) {

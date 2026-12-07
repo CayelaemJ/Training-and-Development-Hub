@@ -39,6 +39,20 @@ app.use(
   }),
 );
 app.use((req,res,next)=>{res.setHeader("X-Content-Type-Options","nosniff");res.setHeader("Referrer-Policy","strict-origin-when-cross-origin");res.setHeader("X-Frame-Options","DENY");next()});
+// Production serves only the compiled script and its same-origin chunks.
+if (process.env.NODE_ENV === "production") {
+  const policy = [
+    "script-src 'self'",
+    "object-src 'none'",
+    "base-uri 'self'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+  ].join("; ");
+  app.use((_req, res, next) => {
+    res.setHeader("Content-Security-Policy", policy);
+    next();
+  });
+}
 app.use(cors({credentials:true,origin:(origin,callback)=>callback(null,origin&&permittedBrowserOrigin(origin,process.env)?origin:false)}));
 app.use((req,res,next)=>{if(["POST","PATCH","PUT","DELETE"].includes(req.method)&&!permittedMutationOrigin({origin:req.headers.origin,referer:req.headers.referer,cookie:req.headers.cookie},process.env)){res.status(403).json({error:"Untrusted browser origin"});return}next()});
 // Reject abusive API traffic before cookie/session lookups and body parsing.

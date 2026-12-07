@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
-// Child progress for verified guardians. Data: GET /api/guardian/children and
+// Child progress for verified guardians. Data: GET /api/guardian/verified-children and
 // GET /api/guardian/progress/:learnerId. Every number here is computed on the
 // server from PUBLISHED marks; class comparisons are aggregate-only.
 
@@ -24,11 +25,12 @@ type Progress = {
   highlights: { strongest: string[]; mostImproved: { subject: string; change: number | null }[]; focusAreas: { subject: string; status: Outlook; reason: string }[] };
   attendance: { recordedDays: number; rate: number | null; recentRate: number | null; earlierRate: number | null; trend: Trend };
   recentResults: { subject: string; assessment: string; percentage: number; publishedAt: string }[];
+  familyUpdates?: { id: number; message: string; publishedAt: string }[];
   method: { minCohortForComparison: number; thresholds: { subjectSupportBelow: number; attendanceSupportBelow: number; trendStep: number }; notAPrediction: string };
 };
 
-async function get<T>(path: string): Promise<T> {
-  const r = await fetch("/api" + path, { credentials: "include", cache: "no-store" });
+async function get<T>(path: string, signal: AbortSignal): Promise<T> {
+  const r = await fetch("/api" + path, { credentials: "include", cache: "no-store", signal: AbortSignal.any([signal, AbortSignal.timeout(12_000)]) });
   if (!r.ok) throw new Error(r.status === 403 ? "This child's progress is not available to your account at this school." : "Progress is unavailable right now.");
   return r.json();
 }
@@ -42,7 +44,7 @@ const outlookCopy: Record<Outlook, { label: string; tone: string }> = {
 const bandCopy = { top_quarter: "Top quarter of the class", upper_middle: "Above the class middle", lower_middle: "Below the class middle", bottom_quarter: "Bottom quarter of the class" };
 
 function TrendText({ trend, change }: { trend: Trend; change: number | null }) {
-  if (trend === "not_enough_data" || change === null) return <span className="text-muted-foreground">First term</span>;
+  if (trend === "not_enough_data" || change === null) return <span className="text-muted-foreground">Too few results to compare</span>;
   const arrow = trend === "improving" ? "▲" : trend === "declining" ? "▼" : "▶";
   const words = trend === "improving" ? "up" : trend === "declining" ? "down" : "steady,";
   return <span><span aria-hidden="true">{arrow} </span>{words} {Math.abs(change)} pts</span>;
@@ -50,29 +52,38 @@ function TrendText({ trend, change }: { trend: Trend; change: number | null }) {
 const pct = (n: number | null) => (n === null ? "—" : `${n}%`);
 
 export function ChildProgress({ onSelect }: { onSelect?: (child: Child) => void }) {
-  const [children, setChildren] = useState<Child[] | null>(null);
-  const [selected, setSelected] = useState<Child | null>(null);
-  const [year, setYear] = useState(new Date().getFullYear());
-  const [data, setData] = useState<Progress | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState("");
-
+  const [selection, setSelection] = useState<string | null>(null);
+  const [yearOverride, setYearOverride] = useState<number | null>(null);
+  const relationships = useQuery({
+    queryKey: ["guardian-children"],
+    queryFn: ({ signal }) => get<Child[]>("/guardian/verified-children", signal),
+    retry: false,
+  });
+  const children = relationships.data ?? [];
+  const childKey = (child: Child) => `${child.learnerId}:${child.organizationId}`;
+  const selected = children.find((child) => childKey(child) === selection) ?? children[0];
+  const year = yearOverride ?? selected?.academicYear ?? new Date().getFullYear();
+  const progress = useQuery({
+    queryKey: ["guardian-child-progress", selected?.organizationId, selected?.learnerId, year],
+    queryFn: ({ signal }) => get<Progress>(
+      `/guardian/progress/${encodeURIComponent(selected.learnerId)}?organizationId=${selected.organizationId}&year=${year}`, signal,
+    ),
+    enabled: Boolean(selected) && year >= 2020 && year <= 2200,
+    retry: false,
+  });
+  const { data } = progress;
   useEffect(() => {
-    get<Child[]>("/guardian/children").then(list => {
-      setChildren(list);
-      if (list.length) { setSelected(list[0]); setYear(list[0].academicYear); }
-    }).catch(() => setChildren([]));
-  }, []);
+    if (selected) onSelect?.(selected);
+  }, [selected]);
 
-  useEffect(() => {
-    if (!selected) return;
-    onSelect?.(selected);
-    setBusy(true); setError(""); setData(null);
-    get<Progress>(`/guardian/progress/${encodeURIComponent(selected.learnerId)}?organizationId=${selected.organizationId}&year=${year}`)
-      .then(setData).catch(e => setError(e instanceof Error ? e.message : "Progress unavailable")).finally(() => setBusy(false));
-  }, [selected, year]);
-
-  if (children === null) return <section className="rounded-xl border p-5" aria-live="polite">Loading your children's progress…</section>;
+  if (relationships.isPending) return <p role="status">Loading your children’s progress…</p>;
+  if (relationships.isError) return (
+    <section className="space-y-2 rounded-xl border p-5" aria-labelledby="child-progress-heading">
+      <h2 id="child-progress-heading" className="font-display text-xl">Your child's progress</h2>
+      <p role="alert">{relationships.error.message}</p>
+      <button type="button" className="button button-outline" onClick={() => void relationships.refetch()}>Try again</button>
+    </section>
+  );
   if (children.length === 0) return (
     <section className="rounded-xl border p-5 space-y-2" aria-labelledby="child-progress-heading">
       <h2 id="child-progress-heading" className="font-display text-xl">Your child's progress</h2>
@@ -91,20 +102,21 @@ export function ChildProgress({ onSelect }: { onSelect?: (child: Child) => void 
         <div className="flex flex-wrap gap-2">
           {children.length > 1 && (
             <label className="text-sm">Child
-              <select className="mt-1 block rounded-md border bg-background p-2" value={`${selected?.learnerId}:${selected?.organizationId}`}
-                onChange={e => { const c = children.find(x => `${x.learnerId}:${x.organizationId}` === e.target.value); if (c) setSelected(c); }}>
-                {children.map(c => <option key={`${c.learnerId}:${c.organizationId}`} value={`${c.learnerId}:${c.organizationId}`}>{c.learnerName} — {c.organization}</option>)}
+              <select className="mt-1 block rounded-md border bg-background p-2" value={selected ? childKey(selected) : ""}
+                onChange={event => { setSelection(event.target.value); setYearOverride(null); }}>
+                {children.map(c => <option key={childKey(c)} value={childKey(c)}>{c.learnerName} — {c.organization}</option>)}
               </select>
             </label>
           )}
           <label className="text-sm">Year
-            <input className="mt-1 block w-24 rounded-md border bg-background p-2" type="number" min={2020} max={2200} value={year} onChange={e => setYear(Number(e.target.value))} />
+            <input className="mt-1 block w-24 rounded-md border bg-background p-2" type="number" min={2020} max={2200} value={year} onChange={event => setYearOverride(Number(event.target.value))} />
           </label>
         </div>
       </div>
 
-      {busy && <p aria-live="polite" className="text-sm text-muted-foreground">Loading…</p>}
-      {error && <p role="alert" className="rounded-md border border-destructive p-3 text-sm">{error}</p>}
+      {(year < 2020 || year > 2200) && <p role="status">Enter a year from 2020 to 2200.</p>}
+      {progress.isLoading && <p role="status">Loading results…</p>}
+      {progress.isError && <div className="space-y-2 rounded-md border border-destructive p-3"><p role="alert">{progress.error.message}</p><button type="button" className="button button-outline" onClick={() => void progress.refetch()}>Try again</button></div>}
 
       {data && (
         <>
@@ -113,6 +125,20 @@ export function ChildProgress({ onSelect }: { onSelect?: (child: Child) => void 
             <p className="text-lg font-semibold">{outlookCopy[data.outlook.status].label}</p>
             {data.outlook.reasons.length > 0 && <p className="text-sm">Because {data.outlook.reasons.join(" and ")}.</p>}
           </div>
+
+          {Boolean(data.familyUpdates?.length) && (
+            <section className="space-y-2 rounded-lg border p-4" aria-labelledby="guardian-support-updates">
+              <h3 id="guardian-support-updates" className="font-semibold">Support updates from school</h3>
+              {data.familyUpdates?.map(update => (
+                <article key={update.id} className="space-y-1 border-b py-2 last:border-b-0">
+                  <time className="text-sm text-muted-foreground" dateTime={update.publishedAt}>
+                    {new Date(update.publishedAt).toLocaleDateString()}
+                  </time>
+                  <p className="whitespace-pre-wrap break-words">{update.message}</p>
+                </article>
+              ))}
+            </section>
+          )}
 
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4" aria-label="Summary">
             <div className="rounded-lg border p-4"><p className="text-xs uppercase text-muted-foreground">Overall average</p><p className="text-3xl tabular-nums">{pct(data.overall.current)}</p><p className="text-sm"><TrendText trend={data.overall.trend} change={data.overall.change} /></p></div>

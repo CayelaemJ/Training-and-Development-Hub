@@ -620,11 +620,19 @@ struct NativeHomeView: View {
             .accessibilityHint("Opens a CABO practice assessment to complete and submit")
         }
         title("Written exams")
+        if session.role == "learner" {
+            NavigationLink(destination: NativeSchoolWrittenWorkView(session: session).id(session.accountGeneration)) {
+                Label("Open my school exams", systemImage: "building.2.crop.circle")
+                    .frame(maxWidth: .infinity, minHeight: 48)
+            }
+            .buttonStyle(.borderedProminent)
+            .disabled(session.busy)
+        }
         NavigationLink(destination: NativeWrittenExamView(session: session)) {
-            Label("Create or take a written exam", systemImage: "doc.text.magnifyingglass")
+            Label("Personal written practice", systemImage: "doc.text.magnifyingglass")
                 .frame(maxWidth: .infinity, minHeight: 48)
         }
-        .buttonStyle(.borderedProminent)
+        .buttonStyle(.bordered)
         .disabled(session.busy)
         .accessibilityHint("Generate a written exam from your study material and submit answers for marking")
         if !session.writtenExams.isEmpty {

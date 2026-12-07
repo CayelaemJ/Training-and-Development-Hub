@@ -1,10 +1,8 @@
 declare module '@workspace/replit-auth-web' {
+  export type AuthUser = import('@workspace/api-client-react').AuthUser;
+
   export function useAuth(): {
-    user: {
-      firstName?: string | null;
-      lastName?: string | null;
-      email?: string | null;
-    } | null;
+    user: AuthUser | null;
     isLoading: boolean;
     isAuthenticated: boolean;
     login: () => void;

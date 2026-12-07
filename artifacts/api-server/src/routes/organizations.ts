@@ -1,5 +1,6 @@
+import { examAssignableBy } from "../lib/schoolWrittenExams";
 import { Router, type IRouter, type Request, type Response } from "express";
-import { and, eq, desc, count, gt, inArray, sql } from "drizzle-orm";
+import { and, eq, desc, count, gt, inArray, isNull, sql } from "drizzle-orm";
 import { z } from "zod/v4";
 import { db, usersTable, organizationsTable, organizationMembersTable, organizationInvitationsTable, learnerGroupsTable, learnerGroupMembersTable, examAssignmentsTable, assignmentSubmissionsTable, writtenExamsTable, writtenExamAttemptsTable, assessorOverridesTable } from "@workspace/db";
 import { isPlatformSuperadmin } from "../lib/portalAccess";
@@ -172,11 +173,33 @@ router.post("/organizations/:orgId/assignments",async(req,res)=>{
  const oid=num.safeParse(req.params.orgId),body=z.object({groupId:z.number().int().positive(),examId:z.number().int().positive(),dueAt:z.iso.datetime().optional()}).safeParse(req.body);
  if(!oid.success||!body.success){res.sendStatus(400);return;}
  if(!await guard(req,res,oid.data,managers))return;
- const [group]=await db.select().from(learnerGroupsTable).where(and(eq(learnerGroupsTable.id,body.data.groupId),eq(learnerGroupsTable.organizationId,oid.data))).limit(1);
- const [exam]=await db.select().from(writtenExamsTable).where(and(eq(writtenExamsTable.id,body.data.examId),eq(writtenExamsTable.userId,req.user!.id))).limit(1);
- if(!group||!exam){res.status(400).json({error:"Group or exam not available"});return;}
- try {const [assignment]=await db.insert(examAssignmentsTable).values({organizationId:oid.data,groupId:group.id,examId:exam.id,createdBy:req.user!.id,dueAt:body.data.dueAt?new Date(body.data.dueAt):null}).returning();res.status(201).json(assignment);}
- catch{res.status(409).json({error:"This exam is already assigned to the group"});}
+ const actor = req.user!.id;
+ const org = oid.data;
+ const due = body.data.dueAt ? new Date(body.data.dueAt) : null;
+ const result = await db.transaction(async tx => {
+  const [group] = await tx.select({id: learnerGroupsTable.id}).from(learnerGroupsTable)
+    .where(and(eq(learnerGroupsTable.id, body.data.groupId), eq(learnerGroupsTable.organizationId, org))).limit(1).for("share");
+  const [exam] = await tx.select({id: writtenExamsTable.id, school: writtenExamsTable.organizationId})
+    .from(writtenExamsTable).where(and(eq(writtenExamsTable.id, body.data.examId), examAssignableBy(org, actor))).limit(1).for("share");
+  if (!group || !exam) return {status: 400, body: {error: "Group or exam not available"}};
+  // School-authored content requires current management membership even for an audited platform account.
+  if (exam.school !== null || !isPlatformSuperadmin(actor)) {
+   const [membership] = await tx.select({role: organizationMembersTable.role}).from(organizationMembersTable)
+    .where(and(eq(organizationMembersTable.organizationId, org), eq(organizationMembersTable.userId, actor),
+      inArray(organizationMembersTable.role, managers))).limit(1).for("share");
+   if (!membership) return {status: 403, body: {error: "School management permission is required."}};
+  }
+  const values = {organizationId: org, groupId: group.id, examId: exam.id};
+  const [assignment] = await tx.insert(examAssignmentsTable).values({...values, createdBy: actor, dueAt: due})
+    .onConflictDoNothing({target: [examAssignmentsTable.groupId, examAssignmentsTable.examId]}).returning();
+  if (assignment) return {status: 201, body: assignment};
+  const [existing] = await tx.select().from(examAssignmentsTable).where(and(
+    eq(examAssignmentsTable.organizationId, org), eq(examAssignmentsTable.groupId, group.id), eq(examAssignmentsTable.examId, exam.id),
+  )).limit(1);
+  if (existing && (existing.dueAt?.getTime() ?? null) === (due?.getTime() ?? null)) return {status: 200, body: existing};
+  return {status: 409, body: {error: "This exam is already assigned to the group."}};
+ });
+ res.status(result.status).json(result.body);
 });
 router.get("/organizations/:orgId/assignments",async(req,res)=>{
  const oid=num.safeParse(req.params.orgId);if(!oid.success){res.sendStatus(400);return;}
@@ -190,7 +213,7 @@ router.get("/my-assignments",async(req,res)=>{
  .innerJoin(organizationMembersTable,and(eq(organizationMembersTable.organizationId,learnerGroupsTable.organizationId),eq(organizationMembersTable.userId,learnerGroupMembersTable.userId)))
  .innerJoin(examAssignmentsTable,eq(examAssignmentsTable.groupId,learnerGroupsTable.id))
  .innerJoin(organizationsTable,eq(organizationsTable.id,examAssignmentsTable.organizationId))
- .innerJoin(writtenExamsTable,eq(writtenExamsTable.id,examAssignmentsTable.examId))
+ .innerJoin(writtenExamsTable,and(eq(writtenExamsTable.id,examAssignmentsTable.examId),isNull(writtenExamsTable.organizationId)))
  .where(eq(learnerGroupMembersTable.userId,id));
  res.json(rows);
 });

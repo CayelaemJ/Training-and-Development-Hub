@@ -1,3 +1,4 @@
+import { examForAssignedSchool } from "../lib/schoolWrittenExams";
 import { Router, type IRouter } from "express";
 import { and, eq, desc } from "drizzle-orm";
 import { z } from "zod/v4";
@@ -27,7 +28,7 @@ router.post("/organizations/:orgId/academic/assessments/:assessmentId/link-exam"
  const [assignment]=await db.select().from(examAssignmentsTable).where(and(eq(examAssignmentsTable.id,body.data.assignmentId),eq(examAssignmentsTable.organizationId,org.data))).limit(1);
  if(!a||!assignment){res.sendStatus(404);return}
  const scoped=await allowedCourses(org.data,req.user!.id);if(scoped&&!scoped.has(a.courseId)){res.sendStatus(403);return}
- const [exam]=await db.select().from(writtenExamsTable).where(eq(writtenExamsTable.id,assignment.examId)).limit(1);
+ const [exam]=await db.select().from(writtenExamsTable).where(and(eq(writtenExamsTable.id,assignment.examId),examForAssignedSchool(org.data))).limit(1);
  if(!exam){res.sendStatus(404);return}
  try {const [link]=await db.insert(academicExamLinksTable).values({assessmentId:a.id,assignmentId:assignment.id}).returning();res.status(201).json(link)}
  catch{res.status(409).json({error:"Assessment or exam assignment already linked"})}

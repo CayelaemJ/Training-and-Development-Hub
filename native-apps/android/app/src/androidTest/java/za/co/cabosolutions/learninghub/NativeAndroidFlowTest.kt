@@ -1224,6 +1224,22 @@ class NativeAndroidChildProgressTest {
     }
 
     @Test
+    fun verifiedProgressDisplaysOnlyPublishedFamilyMessageFields() {
+        val row = sample().put("familyUpdates", org.json.JSONArray("""
+            [{"id":4,"message":"Practise fractions together this week.","publishedAt":"2026-05-01T09:00:00.000Z",
+              "privateNote":"Private review evidence"},
+             {"message":123},{"message":"   "}]
+        """.trimIndent()))
+        assertEquals(emptyList<ChildFamilyUpdate>(), parseChildProgress(sample())!!.familyUpdates)
+        val progress = parseChildProgress(row)!!
+        assertEquals("Practise fractions together this week.", progress.familyUpdates.single().message)
+        compose.setContent { MaterialTheme { ChildProgressCard(progress) } }
+        compose.onNodeWithText("Support updates from school").assertIsDisplayed()
+        compose.onNodeWithText("Practise fractions together this week.").assertIsDisplayed()
+        compose.onNodeWithText("Private review evidence").assertDoesNotExist()
+    }
+
+    @Test
     fun offlineParentDemoIncludesSyntheticProgress() {
         val demo = NativeDemoData.parent().childProgress.single()
         assertEquals("synthetic-learner-7301", demo.learnerId)

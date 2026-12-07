@@ -8,11 +8,12 @@ export class AiCreditsExhaustedError extends ApiError {
   constructor(message: string) { super(402, message, "ai_credits_exhausted"); }
 }
 
-export async function api<T>(path: string, init?: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown }): Promise<T> {
+export async function api<T>(path: string, init?: { method?: "GET" | "POST" | "PUT" | "DELETE"; body?: unknown; signal?: AbortSignal }): Promise<T> {
   const r = await fetch("/api" + path, {
     credentials: "include",
     cache: "no-store",
     method: init?.method ?? "GET",
+    signal: init?.signal,
     headers: {
       Accept: "application/json",
       ...(init?.body !== undefined ? { "Content-Type": "application/json" } : {}),
@@ -39,7 +40,7 @@ export type SchoolOption = { id: number; name: string; role: string };
 export async function mySchools(): Promise<SchoolOption[]> {
   const [orgs, children] = await Promise.all([
     api<{ id: number; name: string; role: string }[]>("/organizations").catch(() => []),
-    api<{ organizationId: number; organization: string }[]>("/guardian/children").catch(() => []),
+    api<{ organizationId: number; organization: string }[]>("/guardian/verified-children").catch(() => []),
   ]);
   const out = new Map<number, SchoolOption>();
   for (const o of orgs) out.set(o.id, { id: o.id, name: o.name, role: o.role });

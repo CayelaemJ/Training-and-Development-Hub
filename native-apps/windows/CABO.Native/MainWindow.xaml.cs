@@ -44,7 +44,7 @@ public sealed partial class MainWindow : Window
 
         service.SessionEnded += (_, _) => DispatcherQueue.TryEnqueue(() =>
         {
-            if (closed) return;
+            if (closed || service.HasSession) return;
             ShowSignedOut();
             ShowStatus("Your session has ended", "Please sign in again to continue.", InfoBarSeverity.Warning);
         });
@@ -265,6 +265,7 @@ public sealed partial class MainWindow : Window
         if (IsBusy) return;
         using (Busy())
         {
+            ShowSignedOut();
             try
             {
                 using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(8));
@@ -272,7 +273,6 @@ public sealed partial class MainWindow : Window
             }
             catch (Exception) { /* local session is cleared regardless */ }
         }
-        ShowSignedOut();
         ShowStatus("Signed out", "Your session was removed from this PC.", InfoBarSeverity.Success);
     }
 

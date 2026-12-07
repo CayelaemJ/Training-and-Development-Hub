@@ -40,7 +40,7 @@ function isUnique(error:unknown):boolean{
 router.get("/learning-passport/trust-layers/capabilities",async(req,res)=>{
  const userId=currentUser(req,res);if(!userId)return;
  res.setHeader("Cache-Control","no-store");
- res.json({aiConfigured:hasAiProvider(),humanReviewPilotEnabled:humanReviewPilotEnabled(process.env)});
+ res.json({aiConfigured:hasAiProvider("passport_reflection"),humanReviewPilotEnabled:humanReviewPilotEnabled(process.env)});
 });
 
 router.get("/learning-passport/trust-layers/me",async(req,res)=>{
@@ -71,7 +71,7 @@ router.post("/learning-passport/competencies/:id/interpret",async(req,res)=>{
   eq(passportAiInterpretationsTable.sourceDigest,sourceDigest),
   eq(passportAiInterpretationsTable.promptVersion,PASSPORT_AI_PROMPT_VERSION))).limit(1);
  if(existing){res.setHeader("Cache-Control","private, no-store");res.json({...existing,layer:"ai_interpretation",disclosure:PASSPORT_AI_DISCLOSURE});return}
- if(!hasAiProvider()){res.status(503).json({error:"AI reflection is unavailable; your practical evidence is safely saved and unchanged"});return}
+ if(!hasAiProvider("passport_reflection")){res.status(503).json({error:"AI reflection is unavailable. Your practical evidence is saved."});return}
  try{
   const answer=await withAiCredits(userId,"passport_reflection",()=>completeAIJson({
    operation:"passport_reflection",

@@ -23,9 +23,10 @@ test("personalisation shapes style but learner text never enters the instruction
   assert.equal(preferencesPayload(null), undefined);
 });
 
-test("question answering and learner help use the voice; grading stays neutral", () => {
+test("learner help uses the voice and material search stays local", () => {
   const exams = readFileSync("artifacts/api-server/src/routes/writtenExams.ts", "utf8");
-  assert.match(exams, /operation:"material_qa",\s*system: learnerVoice\(/);
+  assert.match(exams, /source: "local_excerpt"/);
+  assert.doesNotMatch(exams, /operation:\s*"material_qa"/);
   assert.doesNotMatch(exams, /operation:"grading",\s*system: learnerVoice\(/);
   assert.match(readFileSync("artifacts/api-server/src/routes/learnerSupport.ts", "utf8"), /operation:"learner_support",\s*system: learnerVoice\(/);
 });

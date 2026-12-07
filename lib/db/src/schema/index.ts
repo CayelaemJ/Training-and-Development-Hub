@@ -15,6 +15,7 @@ export * from './managementHierarchy';
 export * from './platformAudit';
 
 export * from './courseStaff';
+export * from './familySupportUpdates';
 
 export * from './schoolOperations';
 export * from './talentPassport';
@@ -67,3 +68,4 @@ export * from "./classChat";
 export * from "./profiles";
 export * from "./aiCredits";
 export * from "./passportShares";
+export * from "./privacyRequests";

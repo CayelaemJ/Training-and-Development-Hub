@@ -29,7 +29,7 @@ export const AI_HEALTH_PAYLOAD = { task: "Add 2 and 3", expected: { ok: true, su
 /** Accept only the exact expected answer, so a confused or truncated model is not "healthy". */
 export function validHealthAnswer(value: unknown): true {
   const v = value as { ok?: unknown; sum?: unknown } | null;
-  if (!v || v.ok !== true || Number(v.sum) !== 5) throw new Error("Unexpected health-check answer");
+  if (!v || v.ok !== true || v.sum !== 5 || Object.keys(v).length !== 2) throw new Error("Unexpected health-check answer");
   return true;
 }
 

@@ -25,12 +25,6 @@ export function sniffImage(bytes: Uint8Array): ImageType | null {
   return null;
 }
 
-/** A learner-only account needs guardian approval before others see a photo. */
-export function photoNeedsGuardian(roles: readonly string[]): boolean {
-  const staff = roles.some(r => ["owner", "admin", "teacher", "assessor"].includes(r));
-  return roles.includes("learner") && !staff;
-}
-
 export function mayViewPhoto(args: { viewerId: string; ownerId: string; status: string; sharesSchool: boolean; isGuardian: boolean }): boolean {
   if (args.viewerId === args.ownerId) return true;
   if (args.isGuardian) return args.status !== "declined";

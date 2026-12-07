@@ -1,0 +1,32 @@
+{
+  "version": "2026-12-03",
+  "purpose": "Original synthetic topics for testing curriculum retrieval. The text, levels and placement are fixtures, not official curriculum or publication candidates.",
+  "topics": [
+    ["Math", "counting", "one-to-one", "When counting counters, touching each counter once helps match one spoken number to each object."],
+    ["Math", "shape", "triangle", "A triangle has three straight sides, and any rotation of that outline remains a triangle."],
+    ["Language", "syllable", "clap", "A syllable is a spoken part of a word. Saying the word slowly and clapping the beats can help identify syllables."],
+    ["Science", "shadow", "light", "A shadow forms where an object blocks light. A torch and an object can be used to explore the shadow."],
+    ["Social studies", "direction", "map", "A simple map uses lines and symbols to represent features. A direction arrow can show which way is north."],
+    ["Math", "fractions", "denominator", "In a fraction, the denominator describes the number of equal parts into which the whole has been divided."],
+    ["Math", "perimeter", "boundary", "The perimeter of a polygon is the total distance around its boundary, found by adding the side lengths."],
+    ["Language", "verb", "tense", "The tense of a verb helps show when an action happens, whether now, before, or later."],
+    ["Science", "evaporation", "vapour", "During evaporation, some water molecules leave the surface of the liquid and enter the air as vapour."],
+    ["Social studies", "timeline", "chronological", "A timeline shows events in chronological order. Equal time intervals should have equal lengths on a scaled timeline."],
+    ["Math", "proportion", "ratio", "Two ratios describe the same proportion when the terms in one can be multiplied by the same factor to produce the other."],
+    ["Math", "equation", "balance", "An equation stays balanced if the same number is added to both sides of its equality sign."],
+    ["Science", "circuit", "current", "A simple circuit needs a closed conducting path before electric current can flow through a lamp."],
+    ["Science", "photosynthesis", "chlorophyll", "Chlorophyll absorbs light energy that plants use during photosynthesis to make sugars."],
+    ["Social studies", "latitude", "equator", "Latitude measures angular distance north or south of the equator, and it is measured in degrees."],
+    ["Math", "quadratic", "factorisation", "Factorisation can turn a quadratic equation equal to zero into a product of two simpler factors equal to zero."],
+    ["Science", "acceleration", "velocity", "Average acceleration is the change in velocity over a time interval divided by the duration of that interval."],
+    ["Science", "osmosis", "membrane", "Osmosis describes the net movement of water across a selectively permeable membrane down a water potential gradient."],
+    ["Commerce", "depreciation", "asset", "A straight-line depreciation method spreads the depreciable cost of an asset evenly over its estimated useful life."],
+    ["Commerce", "revenue", "breakeven", "At the breakeven point, total revenue is equal to total cost under the assumptions of the calculation."]
+  ],
+  "queryStarts": [
+    "What does", "Can we define", "Find the explanation about", "Show the topic", "Help me understand"
+  ],
+  "queryEnds": [
+    "in these notes?", "using this material?", "from this lesson?", "for class practice?", "as a revision topic?"
+  ]
+}

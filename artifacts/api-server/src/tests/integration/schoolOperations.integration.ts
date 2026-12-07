@@ -7,6 +7,7 @@ import express from "express";
 import guardianVerificationRouter from "../../routes/guardianVerification";
 import educationTalentRouter from "../../routes/educationTalent";
 import timetableRouter from "../../routes/timetable";
+import educationCommandRouter from "../../routes/educationCommand";
 import { engine } from "./supportTestDb";
 import { createSchemaFromDrizzle, syncSequences } from "./schemaFromDrizzle";
 
@@ -56,7 +57,7 @@ app.use((req, _res, next) => {
   req.isAuthenticated = (() => !!req.user) as any;
   next();
 });
-app.use("/api", guardianVerificationRouter, educationTalentRouter, timetableRouter);
+app.use("/api", guardianVerificationRouter, educationTalentRouter, timetableRouter, educationCommandRouter);
 const server = app.listen(0, "127.0.0.1");
 await new Promise<void>(r => server.once("listening", r));
 const base = `http://127.0.0.1:${(server.address() as { port: number }).port}/api`;
@@ -177,6 +178,35 @@ try {
     assert.equal((await call("admin-1", "/organizations/2/timetable/4/substitution", { method: "PATCH", body: swap("teacher-1b") })).status, 403);
     const slot4 = (await engine.query<{ teacher_id: string }>("SELECT teacher_id FROM school_timetable_slots WHERE id=4")).rows[0];
     assert.equal(slot4.teacher_id, "teacher-2");
+  });
+
+  await check("annual rollups use distinct authorised enrolments, suppress both outcome cells and reject other filters", async () => {
+    const endpoint = "/education-command/overview?year=2026";
+    assert.equal((await call("owner-1", endpoint + "&grade=7")).status, 400);
+    assert.deepEqual((await call("teacher-1", endpoint)).data.schools, []);
+    assert.deepEqual((await call("owner-2", endpoint)).data.schools.map((school: any) => school.id), [2]);
+    assert.equal((await call("owner-1", endpoint)).data.schools[0].learnerCount, null);
+    await engine.exec(`
+      INSERT INTO users(id) SELECT 'report-fixture-' || item FROM generate_series(1,20) AS item;
+      INSERT INTO verified_enrollments(organization_id,learner_id,stage,academic_year,status,recorded_by)
+        SELECT 1, 'report-fixture-' || item, 'Grade 7', 2026, 'active', 'owner-1' FROM generate_series(1,20) AS item;
+      INSERT INTO verified_enrollments(organization_id,learner_id,stage,academic_year,status,recorded_by)
+        VALUES (1,'report-fixture-1','Grade 8',2026,'active','owner-1');
+      INSERT INTO school_attendance(organization_id,learner_id,day,status,recorded_by)
+        SELECT 1, 'report-fixture-' || item, '2026-05-01', 'present', 'owner-1' FROM generate_series(1,20) AS item;
+      INSERT INTO school_attendance(organization_id,learner_id,day,status,recorded_by)
+        VALUES (1,'learner-2','2026-05-01','present','owner-1');
+    `);
+    const suppressed = (await call("owner-1", endpoint)).data.schools[0];
+    assert.equal(suppressed.learnerCount, 21, "an additional active stage never counts the same learner twice");
+    assert.equal(suppressed.recordedAttendanceRate, null, "only one distinct learner has an absence");
+    await engine.exec(`
+      INSERT INTO school_attendance(organization_id,learner_id,day,status,recorded_by)
+        SELECT 1, 'report-fixture-' || item, '2026-05-02', 'absent', 'owner-1' FROM generate_series(1,10) AS item;
+    `);
+    const released = (await call("owner-1", endpoint)).data.schools[0];
+    assert.equal(released.recordedAttendanceRate, 66, "non-enrolled attendance rows do not enter the rate");
+    assert.equal(released.privacySuppressed, false);
   });
 } finally {
   server.close();

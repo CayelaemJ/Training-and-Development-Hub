@@ -1,10 +1,12 @@
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
 using Windows.Storage.Pickers;
@@ -167,7 +169,57 @@ public sealed partial class MainWindow
         nextButton.Click += async (_, _) => await LoadNextAsync();
         var close = Ui.Button("Close material", (_, _) => reader.Children.Clear());
         reader.Children.Add(Ui.Card(title, text, Ui.Row(nextButton, close), status));
+        if (portal?.Role == "learner") reader.Children.Add(BuildMaterialQuestions(material.Id));
         await LoadNextAsync();
+    }
+
+    private Border BuildMaterialQuestions(int materialId)
+    {
+        var question = Ui.Input("Your question about this material", 2000, multiline: true);
+        question.MinWidth = 0;
+        question.HorizontalAlignment = HorizontalAlignment.Stretch;
+        var reply = new StackPanel { Spacing = 8 };
+        var notice = Ui.Notice("Material search", "", InfoBarSeverity.Informational);
+        notice.IsOpen = false;
+        var ask = new Button { Content = "Find passages", MinHeight = 48, IsEnabled = false };
+        question.TextChanged += (_, _) => ask.IsEnabled = question.Text.Trim().Length >= 5;
+        ask.Click += async (_, _) =>
+        {
+            if (IsBusy) return;
+            var text = question.Text.Trim();
+            if (text.Length < 5) return;
+            ask.IsEnabled = false;
+            question.IsReadOnly = true;
+            reply.Children.Clear();
+            notice.Message = "Looking for relevant passages…";
+            notice.IsOpen = true;
+            NativeMaterialAnswer? answer = null;
+            var message = "";
+            var ok = await RunActionAsync(async token =>
+            {
+                try { answer = await service.AskMaterialAsync(materialId, text, token); }
+                catch (NativeApiException error) when (error.Status == HttpStatusCode.UnprocessableEntity)
+                {
+                    message = "No matching passages were found. Try a term from your notes or ask your teacher.";
+                }
+            }, "Could not search this material");
+            question.IsReadOnly = false;
+            ask.IsEnabled = true;
+            if (answer is null)
+            {
+                notice.Message = ok ? message : "The material search could not finish. You can try again.";
+                return;
+            }
+            notice.IsOpen = false;
+            reply.Children.Add(Ui.Body(answer.Answer));
+            reply.Children.Add(Ui.Heading("Passages from your material", 3));
+            foreach (var excerpt in answer.Excerpts) reply.Children.Add(Ui.Body(excerpt, selectable: true));
+        };
+        var help = Ui.Button("Ask my teacher for help", (_, _) => SelectSection(NativeSection.HelpRequests));
+        help.MinHeight = 48;
+        return Ui.Card(Ui.Heading("Ask about this material", 2),
+            Ui.Body("Use words from your notes and leave out personal details. Check important points with your teacher.", secondary: true),
+            question, ask, notice, reply, help);
     }
 
     private Border BuildUploadCard()
@@ -326,17 +378,191 @@ public sealed partial class MainWindow
 
     private async Task<IReadOnlyList<UIElement>> RenderAssignmentsAsync(CancellationToken token)
     {
-        var assignments = await service.AssignmentsAsync(token);
-        if (assignments.Count == 0)
-            return new UIElement[] { Ui.Empty("You have no assigned written assessments right now.") };
-        var items = new List<UIElement>
+        var schools = (await service.MembershipsAsync(token)).Where(school => school.Role == "learner").ToArray();
+        if (schools.Length == 0)
+            return new UIElement[] { Ui.Empty("No school has enrolled this account as a learner yet.") };
+
+        var workspace = new StackPanel { Spacing = 12 };
+        var picker = new ComboBox { Header = "School", MinHeight = 48, ItemsSource = schools, DisplayMemberPath = "Name" };
+        var show = Ui.Button("Show school exams", async (_, _) =>
         {
-            Ui.Body("Written assessments are completed in the CABO web app where your school supervises them.", secondary: true)
+            if (picker.SelectedItem is not OrganizationMembership school) return;
+            if (workspace.Children.OfType<StackPanel>().Any(panel => panel.Tag is Func<bool> hasDraft && hasDraft()) &&
+                !await ConfirmAsync("Leave this exam?", "Your unsent answers will be cleared from this device.", "Leave exam")) return;
+            await RunActionAsync(async ct =>
+            {
+                var page = await service.AssignmentsAsync(school.Id, null, ct);
+                if (!workspace.IsLoaded) return;
+                workspace.Children.Clear();
+                workspace.Children.Add(BuildWrittenAssignmentList(school, page));
+            }, "School exams could not be loaded");
+        });
+        show.MinHeight = 48;
+        picker.SelectedIndex = 0;
+        if (schools.Length == 1)
+        {
+            var page = await service.AssignmentsAsync(schools[0].Id, null, token);
+            workspace.Children.Add(BuildWrittenAssignmentList(schools[0], page));
+        }
+        return schools.Length == 1 ? new UIElement[] { workspace } : new UIElement[] { picker, show, workspace };
+    }
+
+    private StackPanel BuildWrittenAssignmentList(OrganizationMembership school, WrittenAssignmentPage firstPage)
+    {
+        var container = new StackPanel { Spacing = 12 };
+        var list = new StackPanel { Spacing = 8 };
+        var detail = new StackPanel { Spacing = 10 };
+        var cursor = firstPage.Next;
+        var hasDraft = false;
+        container.Tag = (Func<bool>)(() => hasDraft);
+        container.Children.Add(Ui.Heading(school.Name, 2));
+        container.Children.Add(list);
+        container.Children.Add(detail);
+
+        var more = new Button { Content = "Load more exams", MinHeight = 48 };
+        AutomationProperties.SetName(more, "Load more exams");
+        more.Click += async (_, _) =>
+        {
+            if (cursor is not { } after) return;
+            await RunActionAsync(async ct =>
+            {
+                var page = await service.AssignmentsAsync(school.Id, after, ct);
+                if (!container.IsLoaded) return;
+                AddRows(page.Items);
+                cursor = page.Next;
+                UpdatePagination();
+            }, "More exams could not be loaded");
         };
-        foreach (var a in assignments.OrderBy(a => a.DueAt ?? "9999"))
-            items.Add(Ui.Card(Ui.Heading(a.Title, 3), Ui.Body(a.Organization),
-                Ui.Body(a.DueAt is null ? "No due date set" : "Due " + Ui.Date(a.DueAt), secondary: true)));
-        return items;
+        container.Children.Add(more);
+
+        void UpdatePagination() => more.Visibility = cursor is null || detail.Children.Count > 0 ? Visibility.Collapsed : Visibility.Visible;
+        void AddRows(IReadOnlyList<WrittenAssignment> rows)
+        {
+            foreach (var entry in rows)
+            {
+                var open = Ui.Button("Open exam", async (_, _) =>
+                {
+                    await RunActionAsync(async ct =>
+                    {
+                        var work = await service.WrittenAssignmentAsync(school.Id, entry.Id, ct);
+                        if (!container.IsLoaded) return;
+                        list.Visibility = Visibility.Collapsed;
+                        ShowWork(work, work.Receipt);
+                        UpdatePagination();
+                    }, "This exam could not be opened");
+                }, automationName: $"Open {entry.Title}");
+                open.MinHeight = 48;
+                var state = entry.ReviewedAt is not null ? "Marked by your school" :
+                    entry.SubmittedAt is not null ? "Submitted · Waiting for marking" : "Open to see your questions";
+                list.Children.Add(Ui.Card(Ui.Heading(entry.Title, 3), Ui.Body(state, secondary: true),
+                    Ui.Body(entry.DueAt is null ? "No due date set" : "Due " + Ui.Date(entry.DueAt), secondary: true), open));
+            }
+        }
+
+        void ShowWork(WrittenAssignmentDetail work, WrittenAssignmentReceipt? receipt)
+        {
+            detail.Children.Clear();
+            hasDraft = false;
+            var close = Ui.Button("Back to exams", async (_, _) =>
+            {
+                if (IsBusy || (hasDraft && !await ConfirmAsync("Leave this exam?",
+                    "Your unsent answers will be cleared from this device.", "Leave exam"))) return;
+                hasDraft = false;
+                detail.Children.Clear();
+                list.Visibility = Visibility.Visible;
+                UpdatePagination();
+            });
+            close.MinHeight = 48;
+            detail.Children.Add(close);
+            detail.Children.Add(Ui.Heading(work.Title, 2));
+            if (work.DueAt is { } due) detail.Children.Add(Ui.Body("Due " + Ui.Date(due)));
+            if (receipt is not null)
+            {
+                if (receipt.Result is { } result)
+                {
+                    detail.Children.Add(Ui.Body($"Marked by your school · {result.AwardedMarks:0.##} of {result.MaxMarks:0.##} marks"));
+                    for (var i = 0; i < result.Marks.Count; i++)
+                    {
+                        var mark = result.Marks[i];
+                        detail.Children.Add(Ui.Card(Ui.Heading($"Question {i + 1} · {mark.AwardedMarks:0.##} of {mark.MaxMarks:0.##} marks", 3),
+                            Ui.Body(mark.Feedback, selectable: true)));
+                    }
+                }
+                else
+                {
+                    detail.Children.Add(Ui.Notice("Submitted", "Your school will mark your answers."));
+                    var refresh = Ui.Button("Refresh marking status", async (_, _) => await RunActionAsync(async ct =>
+                    {
+                        var updated = await service.WrittenAssignmentAsync(school.Id, work.Id, ct);
+                        if (container.IsLoaded && updated.Receipt is not null) ShowWork(updated, updated.Receipt);
+                    }, "Marking status could not be refreshed"));
+                    refresh.MinHeight = 48;
+                    detail.Children.Add(refresh);
+                }
+            }
+            else if (work.PreviouslySubmitted)
+                detail.Children.Add(Ui.Notice("Already submitted", "Ask your school if you need a copy of your result."));
+            else
+                AddForm(work);
+            close.Focus(FocusState.Programmatic);
+        }
+
+        void AddForm(WrittenAssignmentDetail work)
+        {
+            var fields = new List<TextBox>();
+            for (var i = 0; i < work.Questions.Count; i++)
+            {
+                var question = work.Questions[i];
+                var label = $"Answer {i + 1} · {question.MaxMarks} marks";
+                var input = new TextBox { Header = label, AcceptsReturn = true, TextWrapping = TextWrapping.Wrap,
+                    MinHeight = 90, MaxLength = 6000, IsSpellCheckEnabled = false, IsTextPredictionEnabled = false };
+                AutomationProperties.SetName(input, $"{label}. {question.Prompt}");
+                detail.Children.Add(Ui.Body(question.Prompt));
+                detail.Children.Add(input);
+                fields.Add(input);
+            }
+            var status = Ui.Body("");
+            AutomationProperties.SetLiveSetting(status, AutomationLiveSetting.Polite);
+            var send = Ui.Button("Send answers to my school", async (_, _) =>
+            {
+                if (fields.Any(field => string.IsNullOrWhiteSpace(field.Text))) return;
+                foreach (var field in fields) field.IsReadOnly = true;
+                var saved = await RunActionAsync(async ct =>
+                {
+                    var receipt = await service.SubmitWrittenAssignmentAsync(school.Id, work.Id,
+                        fields.Select(field => field.Text).ToArray(), ct);
+                    if (container.IsLoaded) ShowWork(work, receipt);
+                }, "We could not confirm your submission");
+                if (!saved && container.IsLoaded)
+                {
+                    foreach (var field in fields) field.IsReadOnly = false;
+                    status.Text = "Your answers are still here. Check the submission status or retry with the same answers.";
+                }
+            }, accent: true);
+            send.MinHeight = 48;
+            send.IsEnabled = false;
+            foreach (var field in fields) field.TextChanged += (_, _) =>
+            {
+                hasDraft = fields.Any(field => !string.IsNullOrWhiteSpace(field.Text));
+                send.IsEnabled = fields.All(field => !string.IsNullOrWhiteSpace(field.Text));
+            };
+            var check = Ui.Button("Check submission status", async (_, _) => await RunActionAsync(async ct =>
+            {
+                var updated = await service.WrittenAssignmentAsync(school.Id, work.Id, ct);
+                if (!container.IsLoaded) return;
+                if (updated.Receipt is not null || updated.PreviouslySubmitted) ShowWork(updated, updated.Receipt);
+                else status.Text = "Your school has no submission yet. Your answers are still here.";
+            }, "Submission status could not be loaded"));
+            check.MinHeight = 48;
+            detail.Children.Add(send);
+            detail.Children.Add(check);
+            detail.Children.Add(status);
+        }
+
+        AddRows(firstPage.Items);
+        if (firstPage.Items.Count == 0) list.Children.Add(Ui.Empty("Your school has assigned no written exams yet."));
+        UpdatePagination();
+        return container;
     }
 
     // ------------------------------------------------------------ journey

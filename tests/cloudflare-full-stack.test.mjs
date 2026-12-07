@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {validateLearningHubCutover} from "../cloudflare/full-stack/gate.mjs";
 const original={CABO_LEARNING_BACKEND_ENABLED:"true",CABO_LEARNING_HOST:"learning.example.org",
+  CABO_LEARNING_OIDC_CLIENT_ID:"synthetic-client", CABO_LEARNING_OIDC_ISSUER_URL:"https://identity.example.org",
   CABO_LEARNING_CONTAINER:{getByName(){}},CABO_LEARNING_DATABASE_URL:"synthetic",
   CABO_CHILD_DATA_REVIEW_COMPLETE:"true",CABO_MFA_E2E_VERIFIED:"true",
   CABO_TENANT_ISOLATION_E2E_VERIFIED:"true",CABO_OIDC_ORIGIN_VERIFIED:"true"};
